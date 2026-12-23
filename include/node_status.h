@@ -38,6 +38,8 @@ typedef struct {
     uint32_t canRxCount;
     uint32_t canGearAgeMs;
     bool     canLive;
+    uint32_t canBusOffs;        // times the controller dropped off the bus and was brought back
+    uint32_t canWithdrawn;      // shift commands nobody took, taken back unsent
 
     // --- servo bus ---
     uint32_t servoRxCount;

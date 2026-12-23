@@ -28,6 +28,9 @@
 // break it should not be told to go there as quickly as it can.
 #define DEFAULT_SPEED       0x0100
 
+// A reading of just now: one poll (20 ms), the reply and some margin.
+#define READING_NOW_MS      30
+
 static ClutchCal _cal;
 static uint16_t  _commanded = 0;
 
@@ -211,20 +214,28 @@ bool clutch_disengaged() {
     return _pastToward(clutch_position(), _cal.triggerCounts);
 }
 
+// Going out faster than a thousandth of the travel per ms. In use it moves ten times
+// as fast; at rest it only jitters.
+static bool _goingOut(const ServoStatus *s) {
+    int32_t travel = (int32_t)_cal.disengagedCounts - (int32_t)_cal.engagedCounts;
+    int32_t out    = (int32_t)s->positionBefore - (int32_t)s->position;
+    if (travel < 0) { travel = -travel; out = -out; }
+    return out * 1000 > travel * (int32_t)(s->positionMs - s->positionBeforeMs);
+}
+
+bool clutch_confirmed_pulled(uint32_t since) {
+    const ServoStatus *s = servo_status();
+    return clutch_disengaged()
+        && _pastToward(_commanded, _cal.triggerCounts)
+        && (int32_t)(s->positionBeforeMs - since) > 0
+        && millis() - s->positionMs <= READING_NOW_MS
+        && !_goingOut(s);
+}
+
 bool clutch_just_engaged() {
     if (!clutch_feedback_ok()) return false;
     uint16_t pos = clutch_position();
     return !_pastToward(pos, _cal.triggerCounts) && _pastToward(pos, _cal.biteCounts);
-}
-
-bool clutch_at_bite() {
-    if (!clutch_feedback_ok()) return false;
-    int32_t span = (int32_t)_cal.disengagedCounts - (int32_t)_cal.engagedCounts;
-    int32_t tol  = (span < 0 ? -span : span) / 100 + 1;
-    // Distance from the bite point toward disengaged; <= 0 is the engaged side.
-    int32_t d = (int32_t)clutch_position() - (int32_t)_cal.biteCounts;
-    if (!_countsRise()) d = -d;
-    return d <= tol;
 }
 
 // ---------------------------------------------------------------------------
@@ -245,6 +256,8 @@ void clutch_command_pull(float fraction) {
 
 void clutch_release() { clutch_command_counts(_cal.engagedCounts); }
 void clutch_command_bite() { clutch_command_counts(_cal.biteCounts); }
+
+uint16_t clutch_further_in(uint16_t a, uint16_t b) { return _pastToward(a, b) ? a : b; }
 
 uint16_t clutch_commanded()   { return _commanded; }
 const ClutchCal *clutch_cal() { return &_cal; }

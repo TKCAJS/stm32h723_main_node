@@ -1,28 +1,48 @@
 #include <Arduino.h>
 #include "gearbox.h"
 #include "clutch.h"
+#include "paddle.h"
 #include "can_main.h"
 #include "can_ids.h"
 #include "shift_log.h"
 
 // ---------------------------------------------------------------------------
-// Timeouts — unchanged from the ESP32 node
+// Timeouts
 // ---------------------------------------------------------------------------
-// (GEARBOX_SHIFT_TIMEOUT_MS is in gearbox.h.)
+// None of these lets a shift go: the clutch's reported position does that. They
+// only say when to give up. (GEARBOX_SHIFT_TIMEOUT_MS is in gearbox.h.)
 
-// The driver is being waited on to pull the clutch by hand (neutral paths).
-#define CLUTCH_WAIT_TIMEOUT_MS      200
+// A press that needs the clutch waits this long for the driver to pull it.
+#define CLUTCH_WAIT_TIMEOUT_MS      1000
 
-// The servo is being waited on to physically pull the clutch past the trigger
-// (downshift path). Must comfortably exceed real servo travel. On expiry the
-// shift is ABORTED, never sent: an unconfirmed clutch means shifting against
-// drive.
+// The servo is being waited on to pull the clutch past the trigger (downshift
+// path). On expiry the shift is ABORTED, never sent: an unconfirmed clutch means
+// shifting against drive. Sized for the ESP32 node's servo. About twice the real
+// pull is right, and `gb` shows that: the time from DOWNSHIFT_CLUTCH_ENGAGING to
+// DOWNSHIFT_SHIFTING.
 #define DOWNSHIFT_SERVO_TIMEOUT_MS  500
 
-// Cap on the return to the bite point between stacked downshifts. On expiry
-// the clutch returns fully to idle rather than aborting — a missed bite point
-// costs speed, not the shift. Also bounds the wait if CAN never confirms.
+// Longest stay at the bite point between stacked downshifts. On expiry the
+// clutch returns fully to idle rather than aborting — a missed bite point costs
+// speed, not the shift.
 #define STACK_BITE_TIMEOUT_MS       300
+
+// The rear node ignores a command until it is done with the last one: the
+// ignition cut, the pulse, then 100 ms for the gear switch to settle. It reports
+// when that is; this replaces the 100 ms when the report is lost.
+#define REAR_SETTLE_MS              170
+
+// What the rear node can hold back while it cannot send: 5 frames in its queue
+// (tx_queue_len in its RearCan.h) and 1 in its CAN controller.
+#define REAR_BACKLOG                6
+
+// A press that had to wait is still carried out as an ordinary shift this long
+// after it was made (see _endWait).
+#define PRESS_FRESH_MS              300
+
+// Manual mode checks the clutch at the moment of the press, on readings no older
+// than this: three polls, as it takes two readings.
+#define MANUAL_CLUTCH_AGE_MS        60
 
 #define TRACE_LEN                   16      // power of two
 
@@ -33,7 +53,6 @@ typedef enum {
     EV_SHIFT_UP_PRESSED,
     EV_CLUTCH_PULLED,
     EV_GEAR_CHANGED,
-    EV_TIMEOUT,
 } GearboxEvent;
 
 typedef struct {
@@ -69,11 +88,9 @@ static const Transition _table[] = {
     // FROM 6TH — top gear, down only
     { GB_IDLE_GEAR_6, EV_SHIFT_DOWN_PRESSED, GB_DOWNSHIFT_CLUTCH_ENGAGING },
 
-    // CLUTCH INTERLOCK — shifts out of neutral wait for the clutch (abort on timeout)
+    // CLUTCH INTERLOCK — shifts out of neutral wait for the clutch
     { GB_WAITING_FOR_CLUTCH_SHIFT_DOWN, EV_CLUTCH_PULLED, GB_NEUTRAL_DOWN_SHIFTING },
-    { GB_WAITING_FOR_CLUTCH_SHIFT_DOWN, EV_TIMEOUT,       GB_IDLE_NEUTRAL          },
     { GB_WAITING_FOR_CLUTCH_SHIFT_UP,   EV_CLUTCH_PULLED, GB_NEUTRAL_UP_SHIFTING   },
-    { GB_WAITING_FOR_CLUTCH_SHIFT_UP,   EV_TIMEOUT,       GB_IDLE_NEUTRAL          },
 
     // RACING DOWNSHIFT — the shift fires the moment the clutch is confirmed pulled
     { GB_DOWNSHIFT_CLUTCH_ENGAGING, EV_CLUTCH_PULLED, GB_DOWNSHIFT_SHIFTING },
@@ -84,17 +101,38 @@ static GearboxState _state       = GB_IDLE_NEUTRAL;
 static uint32_t     _stateStart  = 0;
 
 static int  _gear      = 0;     // 0 = N, 1..6 — confirmed by CAN
+static int  _from      = 0;     // gear the current shift started from
 static int  _expected  = 0;     // gear expected once the current shift completes
 static int  _target    = 0;     // stacked downshift target, 0 = none
+static int  _upsQueued = 0;     // up presses waiting for the shift before them
 
 static bool     _shiftActive  = false;
 static bool     _shiftIsUp    = false;
 static uint32_t _shiftStart   = 0;
 static uint16_t _shiftDur     = 0;
 
+// ---------------------------------------------------------------------------
+// Where the box could be
+// ---------------------------------------------------------------------------
+// _gear is the last report and _state takes it that every shift lands. After a
+// shift that did not engage, or stopped halfway, neither can answer the question
+// THE RULE turns on: could this be neutral? So every position the box COULD be
+// in is kept too, one bit each in shift order, 1 N 2 3 4 5 6. A shift adds
+// everywhere it may end, not moving included; only a report made after that
+// shift narrows it down again.
+#define AT(g)       ((uint8_t)(1u << ((g) == 1 ? 0 : (g) == 0 ? 1 : (g))))
+#define ANYWHERE    0x7F
+
+static uint8_t  _mayBe       = ANYWHERE;
+static uint8_t  _mayBeBefore = ANYWHERE;    // when the last shift was sent
+static int      _sentTo      = -1;          // where that shift should end, -1 = raw manual pulse
+static bool     _awaiting    = false;       // and nobody has confirmed it yet
+static bool     _shiftOver   = false;       // the rear node has said that it is over
+static uint32_t _newFrom     = REAR_BACKLOG + 1;    // see _resync()
+static uint32_t _rearFreeMs  = 0;           // when the rear node will take the next one
+
 static bool     _wasManual    = false;
-static bool     _manualActive = false;
-static uint32_t _manualStart  = 0;
+static bool     _manualHold   = false;      // a manual shift through neutral: clutch held in
 
 static char     _letter       = 0;
 
@@ -117,7 +155,24 @@ static GearboxState _idleFor(int gear) {
     return (GearboxState)(GB_IDLE_NEUTRAL + gear);
 }
 
-static uint32_t _elapsed() { return millis() - _stateStart; }
+static bool _isWaiting() {
+    return _state == GB_WAITING_FOR_CLUTCH_SHIFT_DOWN || _state == GB_WAITING_FOR_CLUTCH_SHIFT_UP;
+}
+
+static uint32_t _elapsed()  { return millis() - _stateStart; }
+static bool     _rearBusy() { return (int32_t)(millis() - _rearFreeMs) < 0; }
+
+// The gear the rear node reports, or -1: gone quiet, or not exactly one contact closed.
+static int _reported() { return can_gear_valid() && can_gear() <= 6 ? can_gear() : -1; }
+
+// Next to neutral with no gear reported counts as maybe neutral.
+static bool _maybeNeutral() {
+    return _gear == 0 || _state == GB_IDLE_NEUTRAL || (_mayBe & AT(0))
+        || ((_mayBe & (AT(1) | AT(2))) && _reported() < 0);
+}
+
+// Downshifts still to come after the one in progress.
+static bool _stackPending() { return _target > 0 && _expected > _target; }
 
 static void _clearStack() {
     if (_target > 0) {
@@ -126,13 +181,26 @@ static void _clearStack() {
     }
 }
 
+static void _noteShiftSent(bool up, uint32_t busyMs, int to) {
+    _shiftStart  = millis();
+    _rearFreeMs  = _shiftStart + busyMs + REAR_SETTLE_MS;
+    _awaiting    = true;
+    _shiftOver   = false;
+    _sentTo      = to;
+    _mayBeBefore = _mayBe;
+    // One place along the pattern, or from 1st or 2nd also straight past neutral.
+    _mayBe |= up ? (_mayBe << 1) | ((_mayBe & AT(1)) << 2)
+                 : (_mayBe >> 1) | ((_mayBe & AT(2)) >> 2);
+    _mayBe &= ANYWHERE;
+}
+
 static void _activateShift(bool up, uint16_t ms, uint16_t ignCutMs, uint8_t target) {
     if (up) can_send_shift_up(ms, ignCutMs, target);
     else    can_send_shift_down(ms, target);
     _shiftActive = true;
     _shiftIsUp   = up;
-    _shiftStart  = millis();
     _shiftDur    = ms;
+    _noteShiftSent(up, ms + ignCutMs, target);
 }
 
 // ---------------------------------------------------------------------------
@@ -146,7 +214,7 @@ static void _enterIdle() {
 
 static void _enterShifting() {
     // Track the expected gear so completion lands in the right idle state.
-    int from = _gear;
+    const int from = _from;
     switch (_state) {
         case GB_NEUTRAL_DOWN_SHIFTING:     _expected = (from == 2) ? 0 : 1; break;
         case GB_NEUTRAL_UP_SHIFTING:       _expected = (from == 1) ? 0 : 2; break;
@@ -223,6 +291,11 @@ static void _transitionTo(GearboxState next) {
     t->expected = (uint8_t)_expected;
     t->target   = (uint8_t)_target;
 
+    // From where this node takes the box to be, as the report may still be on its
+    // way. Leaving a wait for the clutch it is neutral.
+    if      (_isIdle(_state)) _from = _state - GB_IDLE_NEUTRAL;
+    else if (_isWaiting())    _from = 0;
+
     _state      = next;
     _stateStart = millis();
 
@@ -230,8 +303,7 @@ static void _transitionTo(GearboxState next) {
         _enterIdle();
     } else if (next == GB_DOWNSHIFT_TO_BITE_POINT) {
         // Deliberately NOT through _enterShifting(): that recomputes the
-        // expected gear from _gear, which still holds the old gear until CAN
-        // confirms — it would rewind _expected to the gear just left.
+        // expected gear, and would rewind it to the gear just left.
         _enterBitePoint();
     } else if (_isShifting(next)) {
         _enterShifting();
@@ -242,15 +314,32 @@ static void _transitionTo(GearboxState next) {
     }
 }
 
+// Come to rest and drop whatever was queued. With no gear given, neutral if the
+// box could be there, as that is the one that asks for the clutch.
+static void _rest(int gear = -1) {
+    _clearStack();
+    _upsQueued = 0;
+    if (gear < 0) gear = (_mayBe & AT(0)) ? 0 : _gear;
+    _transitionTo(_idleFor(gear));
+}
+
+// This press may be about to take the box out of neutral. Pressing again starts
+// the wait over.
+static void _waitForClutch(GearboxState wait) {
+    _upsQueued = 0;
+    _transitionTo(wait);
+    _stateStart = millis();
+}
+
 // ---------------------------------------------------------------------------
 // State update
 // ---------------------------------------------------------------------------
 
 static void _updateDownshiftClutchWait() {
     // The servo is travelling. Only once its feedback confirms the clutch is
-    // actually pulled is it safe to send the downshift. clutch_disengaged() is
-    // a threshold crossing and answers false on stale feedback.
-    if (clutch_disengaged()) {
+    // actually pulled is it safe to send the downshift, and only once the rear
+    // node is done with the shift before will it take one.
+    if (clutch_confirmed_pulled(_stateStart) && !_rearBusy()) {
         _processEvent(EV_CLUTCH_PULLED);
         return;
     }
@@ -265,35 +354,40 @@ static void _updateDownshiftClutchWait() {
 }
 
 static void _updateToBitePoint() {
-    // At the bite point: hold. The next shift fires from here the moment CAN
-    // confirms the gear (gearbox_tick's gear sync).
-    if (clutch_at_bite()) return;
+    // The driver can always hold the clutch in further than the bite point.
+    const uint16_t hold = clutch_further_in(clutch_cal()->biteCounts, paddle_target());
+    if (clutch_commanded() != hold) clutch_command_counts(hold);
 
-    // Not there in time: return fully to idle, so a mis-set bite point or a
-    // slow servo costs speed rather than the shift. Landing in an idle state
-    // also hands the stack back to the ordinary path.
-    if (_elapsed() >= STACK_BITE_TIMEOUT_MS) {
-        _transitionTo(_idleFor(_expected));
-    }
+    // The next shift fires from here the moment CAN confirms the gear (_setGear).
+    // If that takes too long, return fully to idle: that costs speed rather than
+    // the shift, and hands the stack back to the ordinary path.
+    if (_elapsed() >= STACK_BITE_TIMEOUT_MS) _transitionTo(_idleFor(_expected));
 }
 
 static void _updateWaiting() {
-    if (clutch_disengaged()) {
+    if (clutch_confirmed_pulled(_stateStart) && !_rearBusy()) {
+        // Held in from here until the rear node says where the box went, whatever
+        // the paddle does meanwhile.
+        clutch_command_pull(1.0f);
         _processEvent(EV_CLUTCH_PULLED);
     } else if (_elapsed() >= CLUTCH_WAIT_TIMEOUT_MS) {
-        _clearStack();
-        _processEvent(EV_TIMEOUT);
+        _rest();
     }
 }
 
 static void _updateShiftTiming() {
     if (!_shiftActive || (millis() - _shiftStart) < _shiftDur) return;
+
+    // The clutch is in for this one and neutral is on its way. If the box is slow
+    // or stops there, letting the clutch out now is just what THE RULE forbids, so
+    // it stays in until the rear node answers, or GEARBOX_SHIFT_TIMEOUT_MS.
+    if (_awaiting && (_mayBe & AT(0)) && (_from == 0 || _state == GB_DOWNSHIFT_SHIFTING)) return;
     _shiftActive = false;
 
     // With a stacked downshift still pending, hold at the bite point instead
     // of returning to idle — idle releases the clutch fully and the next shift
     // would have to pull back through the whole dead travel.
-    if (!_shiftIsUp && _target > 0 && _expected > _target) {
+    if (!_shiftIsUp && _stackPending()) {
         _transitionTo(GB_DOWNSHIFT_TO_BITE_POINT);
         return;
     }
@@ -303,15 +397,15 @@ static void _updateShiftTiming() {
     _transitionTo(_idleFor(_expected));
 }
 
-static void _checkTimeouts() {
-    // These two run their own timeouts and must not also be caught here.
-    if (_state == GB_DOWNSHIFT_CLUTCH_ENGAGING) return;
-    if (_state == GB_DOWNSHIFT_TO_BITE_POINT)   return;
-
-    if (_isShifting(_state) && _elapsed() >= GEARBOX_SHIFT_TIMEOUT_MS) {
-        _timeouts++;
-        _transitionTo(GB_ERROR_SHIFT_TIMEOUT);
-    }
+// The gear never came: this shift did not engage. Believe the gear switch again.
+static void _checkShiftTimeout() {
+    if (!_awaiting || (millis() - _shiftStart) < GEARBOX_SHIFT_TIMEOUT_MS) return;
+    _timeouts++;
+    _awaiting    = false;
+    _shiftActive = false;
+    _rearFreeMs  = millis();
+    // The next shift may already be waiting for its clutch; that one carries on.
+    if (_state != GB_DOWNSHIFT_CLUTCH_ENGAGING && !_isWaiting()) _rest();
 }
 
 static void _updateState() {
@@ -322,7 +416,7 @@ static void _updateState() {
         case GB_WAITING_FOR_CLUTCH_SHIFT_UP:    _updateWaiting();             break;
         case GB_ERROR_SHIFT_TIMEOUT:
             // RACING: recover immediately, to the idle state for the real gear.
-            _transitionTo(_idleFor(_gear));
+            _rest();
             break;
         default:
             // Idle states are event-driven; shifting states complete via
@@ -336,15 +430,31 @@ static void _updateState() {
 // ---------------------------------------------------------------------------
 
 static bool _processEvent(GearboxEvent ev) {
-    // Stacked downshift: a down press while any shift is in progress queues.
-    if (ev == EV_SHIFT_DOWN_PRESSED && !_isIdle(_state)) {
-        _target = (_target == 0) ? max(1, _expected - 1) : max(1, _target - 1);
-        can_send_shift_stack((uint8_t)_target);
-        return true;
+    // Stacked downshift: a down press queues while any shift is in progress, or
+    // while others are still queued.
+    if (ev == EV_SHIFT_DOWN_PRESSED) {
+        if (!_isIdle(_state) || _stackPending()) {
+            _target = max(1, (_stackPending() ? _target : _expected) - 1);
+            can_send_shift_stack((uint8_t)_target);
+            return true;
+        }
+        _clearStack();
     }
 
-    // An up press always cancels a pending stack.
-    if (ev == EV_SHIFT_UP_PRESSED && _target > 0) _clearStack();
+    if (ev == EV_SHIFT_UP_PRESSED) {
+        // It cancels the downshifts still to come, and that is all it does then.
+        const bool cancels = _stackPending();
+        _clearStack();
+        if (cancels) return true;
+
+        // During a shift, or before the rear node can take it, it is kept.
+        if (_isShifting(_state) || (_isIdle(_state) && _rearBusy())) {
+            const bool room = _expected + _upsQueued < 6;
+            if (room) _upsQueued++;
+            else      _rejected++;
+            return room;
+        }
+    }
 
     if (ev == EV_GEAR_CHANGED) {
         _transitionTo(_idleFor(_gear));
@@ -361,27 +471,105 @@ static bool _processEvent(GearboxEvent ev) {
     return false;
 }
 
+// A press was waiting for the clutch because this might have been neutral, and
+// now the gear is known. In neutral it goes on waiting. In gear it becomes an
+// ordinary shift, unless it was made too long ago.
+static void _endWait(int gear) {
+    if (gear == 0) return;
+    const bool up    = _state == GB_WAITING_FOR_CLUTCH_SHIFT_UP;
+    const bool fresh = _elapsed() < PRESS_FRESH_MS;
+    _transitionTo(_idleFor(gear));
+    if (!fresh) return;
+    if (up) gearbox_shift_up_pressed();
+    else    gearbox_shift_down_pressed();
+}
+
 static void _setGear(int gear) {
-    if (gear < 0 || gear > 6 || gear == _gear) return;
-    int old = _gear;
+    if (gear == _gear) return;
     _gear = gear;
 
-    _processEvent(EV_GEAR_CHANGED);
-    shift_log_gear_changed((uint8_t)gear, (uint8_t)old);
+    // Passing the neutral contact between 1st and 2nd is not arriving there.
+    if (gear == 0 && _shiftActive && _expected != 0) return;
+
+    if (_awaiting) {
+        // Where the box could already have been: late news of the shift before, or
+        // it has not moved. The rear node's report or the timeout decides which.
+        if (_mayBeBefore & AT(gear)) return;
+        if (_sentTo < 0 || gear == _sentTo) _mayBe = AT(gear);
+        _awaiting = false;
+    }
+
+    // The shift before has landed while the next one waits for its clutch.
+    if (_state == GB_DOWNSHIFT_CLUTCH_ENGAGING && gear == _from) return;
+
+    if (_isWaiting()) _endWait(gear);
+    else              _processEvent(EV_GEAR_CHANGED);
+    shift_log_gear_changed((uint8_t)gear);
 
     // Stacked downshift: CAN confirmed the gear — fire the next or clear.
     if (_target > 0) {
-        if (_gear > _target && _state == GB_DOWNSHIFT_TO_BITE_POINT) {
-            // Holding at the bite point. Transition straight in — _processEvent()
-            // must NOT be used here: outside an idle state it treats a down
-            // press as another stack request.
+        if (_gear > _target && _isIdle(_state)) {
+            // Straight in — _processEvent() must NOT be used here: it would take
+            // this for another down press and lower the target.
             _transitionTo(GB_DOWNSHIFT_CLUTCH_ENGAGING);
-        } else if (_gear > _target && _isIdle(_state)) {
-            _processEvent(EV_SHIFT_DOWN_PRESSED);
         } else {
             _clearStack();      // reached the target, or the shift failed
         }
     }
+}
+
+// The rear node has finished the last shift, and found the box in `gear` 100 ms after
+// the pulse.
+static void _onShiftReport(int gear) {
+    _shiftOver  = true;
+    _newFrom    = can_gear_reports() + 3;
+    _rearFreeMs = millis();
+    const bool known = gear <= 6;                       // else not exactly one contact closed
+
+    // The next downshift is already waiting for its clutch, from the wrong gear.
+    if (_state == GB_DOWNSHIFT_CLUTCH_ENGAGING && known && gear != _from) {
+        if (gear <= 1) {
+            _rest(gear);
+        } else {
+            _from     = gear;
+            _expected = gear - 1;
+        }
+    }
+
+    // Where it was before: not engaged, or the gear switch is slow. Give it until
+    // the timeout.
+    const bool moved = known && !(_mayBeBefore & AT(gear));
+    if (_awaiting && known && !moved) return;
+
+    _awaiting    = false;
+    _shiftActive = false;
+    if (moved) _mayBe = AT(gear);
+    if (known) _setGear(gear);
+
+    if (_state == GB_DOWNSHIFT_CLUTCH_ENGAGING || _isWaiting()) return;
+    if (known) {
+        if (_state != _idleFor(gear)) _rest(gear);
+    } else if (!_isIdle(_state)) {
+        _rest((_mayBe & AT(0)) ? 0 : _expected);
+    }
+}
+
+// With nothing in flight, a report made well after the last shift is the truth. It
+// settles any doubt, and corrects a gear this node only assumed.
+//
+// Made after it, not just received after it: with a plug out the rear node holds its
+// reports back, and the first to come in say where the box WAS. They come in the order
+// they were made, at least 100 ms apart. So the third one after the word that the shift
+// is over was made 200 ms after it, whenever it comes in. Without that word it takes
+// one more than the rear node can hold back.
+static void _resync(int gear) {
+    const bool inFlight = _awaiting || _rearBusy();
+    if (inFlight && !_shiftOver) _newFrom = can_gear_reports() + REAR_BACKLOG + 1;
+    if (inFlight || gear < 0 || (int32_t)(can_gear_reports() - _newFrom) < 0) return;
+
+    _mayBe = AT(gear);
+    if      (_isWaiting())    _endWait(gear);
+    else if (_isIdle(_state)) _transitionTo(_idleFor(gear));
 }
 
 // ---------------------------------------------------------------------------
@@ -393,46 +581,90 @@ void gearbox_init() {
     _stateStart = millis();
 }
 
-void gearbox_shift_up_pressed()   { _processEvent(EV_SHIFT_UP_PRESSED); }
-void gearbox_shift_down_pressed() { _processEvent(EV_SHIFT_DOWN_PRESSED); }
+void gearbox_shift_up_pressed() {
+    if (_isWaiting() || (_isIdle(_state) && _maybeNeutral() && !_rearBusy())) {
+        _waitForClutch(GB_WAITING_FOR_CLUTCH_SHIFT_UP);
+        return;
+    }
+    _processEvent(EV_SHIFT_UP_PRESSED);
+}
+
+void gearbox_shift_down_pressed() {
+    if (_upsQueued > 0) {               // takes one of them back, no more
+        _upsQueued--;
+        return;
+    }
+    if (_isWaiting() || (_isIdle(_state) && _maybeNeutral())) {
+        _waitForClutch(GB_WAITING_FOR_CLUTCH_SHIFT_DOWN);
+        return;
+    }
+    _processEvent(EV_SHIFT_DOWN_PRESSED);
+}
 
 void gearbox_neutral_pressed() {
-    if      (_gear == 1) _processEvent(EV_NEUTRAL_UP_PRESSED);
-    else if (_gear == 2) _processEvent(EV_NEUTRAL_DOWN_PRESSED);
-    else                 _rejected++;   // not in 1st or 2nd
+    // Up from 1st, down from 2nd: only when it is certain which of the two it is.
+    const bool certain = _mayBe == AT(_gear) && !_maybeNeutral() && !_rearBusy();
+    if      (certain && _gear == 1) _processEvent(EV_NEUTRAL_UP_PRESSED);
+    else if (certain && _gear == 2) _processEvent(EV_NEUTRAL_DOWN_PRESSED);
+    else                            _rejected++;
 }
 
 void gearbox_tick(bool manualMode) {
     // The rear node is authoritative for gear position, in either mode.
-    if (can_gear_valid()) _setGear((int)can_gear());
+    uint8_t ended;
+    if (can_take_shift_report(&ended)) _onShiftReport(ended);
+    const int gear = _reported();
+    if (gear >= 0) _setGear(gear);
+    _resync(gear);
+    _checkShiftTimeout();       // last, so that what it gives up on needs a report still to come
+
+    if (_manualHold && !(_awaiting && (_mayBe & AT(0)))) _manualHold = false;
 
     if (manualMode) {
-        if (_manualActive && (millis() - _manualStart) >= MANUAL_SHIFT_DURATION_MS)
-            _manualActive = false;
+        // A shift in flight is seen through; anything else is dropped.
+        if (!_isIdle(_state) && !_awaiting) _rest();
         _wasManual = true;
         return;
     }
 
     if (_wasManual) {
         // Back from manual: whatever state was left behind is stale.
-        _wasManual    = false;
-        _shiftActive  = false;
-        _clearStack();
-        _transitionTo(_idleFor(_gear));
+        _wasManual   = false;
+        _shiftActive = false;
+        _rest();
     }
 
     _updateShiftTiming();
-    _checkTimeouts();
     _updateState();
+
+    if (_upsQueued > 0 && _isIdle(_state) && !_rearBusy() && !_awaiting) {
+        _upsQueued--;
+        gearbox_shift_up_pressed();
+    }
 }
 
 void gearbox_manual_shift(bool up) {
-    if (_manualActive) return;
+    if (_rearBusy()) {
+        _rejected++;
+        return;
+    }
+    // THE RULE holds here too, and 2nd -> 1st goes through neutral.
+    if (_maybeNeutral() || (!up && (_mayBe & AT(2)))) {
+        if (!clutch_confirmed_pulled(millis() - MANUAL_CLUTCH_AGE_MS)) {
+            _rejected++;
+            _letter = 'C';
+            return;
+        }
+        clutch_command_pull(1.0f);
+        _manualHold = true;
+    }
     if (up) can_send_shift_up(MANUAL_SHIFT_DURATION_MS, IGN_CUT_DEFAULT_MS, GEAR_UNKNOWN);
     else    can_send_shift_down(MANUAL_SHIFT_DURATION_MS, GEAR_UNKNOWN);
-    _manualActive = true;
-    _manualStart  = millis();
+    _noteShiftSent(up, MANUAL_SHIFT_DURATION_MS + (up ? IGN_CUT_DEFAULT_MS : 0), -1);
 }
+
+bool gearbox_holds_clutch() { return _manualHold || !(_isIdle(_state) || _isWaiting()); }
+bool gearbox_mode_locked()  { return _manualHold || _isShifting(_state) || _awaiting || _rearBusy(); }
 
 GearboxState gearbox_state()        { return _state; }
 bool     gearbox_is_idle()          { return _isIdle(_state); }

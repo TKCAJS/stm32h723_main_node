@@ -21,7 +21,7 @@ already on the board (LCD, SD slot, USB-C, onboard button) or not wired yet
 | **PB4** | **SHIFT_UP (EXTI4)** |
 | **PB5** | **SHIFT_DOWN (EXTI5)** |
 | **PB6** | **NEUTRAL (EXTI6)** |
-| **PB7** | **MANUAL_MODE (EXTI7)** |
+| **PB7** | **MANUAL_MODE** |
 | **PB8** | **LOG_MARK (EXTI8)** |
 | PE0 | ENC_CLK (EXTI0) |
 | PE1 | ENC_DT (EXTI1) |

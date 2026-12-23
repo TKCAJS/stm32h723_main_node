@@ -16,6 +16,11 @@
 // rate rather than flooding the bus. 5 ms is ~1.3 % bus load at 250 kbit/s.
 #define POS_MIN_INTERVAL_MS 5
 
+// The last target is repeated at least this often. A 0x01 frame is sent once and
+// never acknowledged, so a lost one would otherwise leave the clutch where it was
+// until the next change.
+#define POS_REPEAT_MS       50
+
 #define POLL_DEFAULT_MS     20      // 50 Hz — as the bench tool polled
 #define TRACE_LEN           64      // power of two
 
@@ -35,6 +40,7 @@ static bool     _reqReadId  = false;
 static bool     _reqReadPid = false;
 static bool     _reqReadCfg = false;
 static bool     _posPending = false;
+static bool     _posSent    = false;    // there is a target to repeat
 static uint16_t _posCounts  = 0;
 static uint16_t _posSpeed   = 0;
 static uint32_t _lastPosMs  = 0;
@@ -202,6 +208,14 @@ static void _check_health() {
 // Reply handling
 // ---------------------------------------------------------------------------
 
+static void _got_position(uint16_t counts, uint32_t askedMs) {
+    _st.positionBefore   = _st.position;
+    _st.positionBeforeMs = _st.positionMs;
+    _st.position         = counts;
+    _st.positionMs       = askedMs;
+    _st.havePos          = true;
+}
+
 static void _handle_rx(uint32_t id, const uint8_t *d) {
     _st.lastAnyRxId = id;
     _st.rxCount++;
@@ -222,12 +236,13 @@ static void _handle_rx(uint32_t id, const uint8_t *d) {
     _st.latLastUs = lat;
     if (lat > _st.latMaxUs) _st.latMaxUs = lat;
     _st.lastGoodMs = millis();
+    const uint32_t askedMs = _st.lastGoodMs - lat / 1000;
 
     switch (_waitCmd) {
         case (uint8_t)asmg::Cmd::ReadPosition:        // 0x02
-            _st.position    = _unpack16(&d[2]);
+            _got_position(_unpack16(&d[2]), askedMs);
             _st.cmdPosition = _unpack16(&d[4]);
-            _st.havePos = _st.haveCmdPos = true;
+            _st.haveCmdPos  = true;
             break;
         case (uint8_t)asmg::Cmd::ReadCurrentConfig:   // 0x04
             _st.torque         = _unpack16(&d[2]);
@@ -242,9 +257,9 @@ static void _handle_rx(uint32_t id, const uint8_t *d) {
             _st.havePid = true;
             break;
         case (uint8_t)asmg::Cmd::ReadPositionAndI:    // 0x07
-            _st.position = _unpack16(&d[2]);
-            _st.current  = _unpack16(&d[4]);
-            _st.havePos = _st.haveCur = true;
+            _got_position(_unpack16(&d[2]), askedMs);
+            _st.current = _unpack16(&d[4]);
+            _st.haveCur = true;
             break;
         case (uint8_t)asmg::Cmd::ReadId:              // 0xFD
             _st.discoveredAddr = d[0];   // provisional — see parseReadId
@@ -286,8 +301,10 @@ void servo_can_poll() {
     // confuse the outstanding request, and making the clutch wait up to a
     // reply timeout for a telemetry frame would put a stall right back in the
     // shift path — the whole reason this node exists.
-    if (_posPending && (now - _lastPosMs) >= POS_MIN_INTERVAL_MS) {
+    const uint32_t posAge = now - _lastPosMs;
+    if ((_posPending && posAge >= POS_MIN_INTERVAL_MS) || (_posSent && posAge >= POS_REPEAT_MS)) {
         _posPending = false;
+        _posSent    = true;
         _lastPosMs  = now;
         asmg::Frame f = asmg::makeFrame(_addr, asmg::Cmd::SetPositionSpeed);
         uint16_t counts = _posCounts > asmg::kPositionMax ? asmg::kPositionMax : _posCounts;

@@ -50,6 +50,9 @@ typedef struct {
 
     // --- decoded values (raw device units) ---
     uint16_t position;        // 0x02 / 0x07 current position, counts
+    uint32_t positionMs;      // millis() when it was asked for: it is no older than that
+    uint16_t positionBefore;  // the reading before that one, and when that was asked for
+    uint32_t positionBeforeMs;
     uint16_t cmdPosition;     // 0x02 commanded position
     uint16_t current;         // 0x07 present current
     uint16_t torque;          // 0x04 present torque

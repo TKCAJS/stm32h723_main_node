@@ -17,8 +17,8 @@
 // FDCAN1 and FDCAN2 share one 10 KB message RAM. FDCAN1 sits at offset 0 and
 // occupies this many 32-bit words; FDCAN2 must start at or after it. The
 // arithmetic is spelled out beside the Init struct in can_main.cpp — if the
-// filter or FIFO element counts there change, this changes with them.
-#define CAN_MAIN_MSG_RAM_WORDS   164
+// filter, buffer or FIFO element counts there change, this changes with them.
+#define CAN_MAIN_MSG_RAM_WORDS   172
 
 bool can_init();
 
@@ -36,6 +36,7 @@ void can_poll();
 void can_tick(uint16_t rpm, bool manualMode);
 
 // --- Commands to the rear node (it owns the relays and the ignition cut) ---
+// A shift command that cannot get out within 20 ms is withdrawn, never sent late.
 void can_send_shift_up(uint16_t shiftMs, uint16_t ignCutMs, uint8_t targetGear);
 void can_send_shift_down(uint16_t shiftMs, uint8_t targetGear);
 void can_send_shift_stack(uint8_t targetGear);
@@ -44,5 +45,13 @@ void can_send_shift_stack(uint8_t targetGear);
 uint8_t  can_gear();            // GEAR_UNKNOWN until the rear node reports
 bool     can_gear_valid();      // false once the report goes stale
 uint32_t can_gear_age_ms();
+uint32_t can_gear_reports();    // the regular ones, ten a second: how many have come in
+
+// True once, when the rear node has reported that the last shift sent is over: the
+// gear the box was in then (GEAR_UNKNOWN or GEAR_BETWEEN if the switch did not say).
+bool     can_take_shift_report(uint8_t *gear);
+
 uint32_t can_rx_count();
 bool     can_bus_live();        // heard at least one frame — the bus is up and ACKing
+uint32_t can_bus_off_count();
+uint32_t can_shifts_withdrawn();

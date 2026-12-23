@@ -87,10 +87,12 @@ carries — are still bench questions; the console below can settle each one on 
 real node, and the acceptance filter is left fully open so a wrong assumption shows
 up as an odd ID rather than as silence.
 
-One deliberate difference from the bench tool: a position command **jumps the poll
-queue**. The sniffer sent nothing while a reply was outstanding, which is right for a
+Two deliberate differences from the bench tool. A position command **jumps the poll
+queue**: the sniffer sent nothing while a reply was outstanding, which is right for a
 diagnostic and wrong for a clutch — it would put a stall of up to a reply timeout
-back into the shift path.
+back into the shift path. And the last target is **repeated every 50 ms**: a position
+frame is sent once and never acknowledged, so a lost one would leave the clutch where
+it was.
 
 ### Two triggers, carried across intact
 
@@ -102,8 +104,12 @@ clutchJustEngaged = (clutchVoltage >= clutchDisengageV && clutchVoltage <= clutc
 ```
 
 Both survive in `clutch.h` as `clutch_disengaged()` and `clutch_just_engaged()`, with
-the same meaning and the same role in the state machine to come. Only the quantity
-changed, from divided volts to servo counts.
+the same meaning. Only the quantity changed, from divided volts to servo counts.
+
+The gearbox asks a stricter question, `clutch_confirmed_pulled()`: past the same
+trigger on a reading at most 30 ms old, with one before it to show that the clutch is
+not on its way back out, and both asked for *after* the shift was. For the other two a
+reading up to 200 ms old still counts as fresh.
 
 The **inversion did not survive, on purpose.** The old feedback ran backwards —
 pulling drove the voltage down — and that fact was written into every comparison in
@@ -137,26 +143,44 @@ FDCAN1 to the rear node, FDCAN2 to the clutch servo with the polled position eng
 the clutch position/trigger layer, calibration in flash, ADC2 halls, the serial
 console, diagnostic LCD, loop-time watchdog.
 
-Not compiled yet — the PlatformIO registry is unreachable from the machine this was
-written on, so none of it has been through a toolchain, let alone hardware.
-
 **Gearbox state machine — ported** (`gearbox.h`) from
-`src/main_node/GearboxStateMachine.*`. States, transition table, timeouts and stacked
-downshifts are unchanged; only the I/O underneath was replaced. The one real change is
-the stacked-downshift return to the bite point: on the ESP32 it was a voltage, so the
-servo was walked out a step at a time while the feedback was watched; it is a position
-now, so it is commanded directly and `clutch_at_bite()` confirms arrival. A downshift
-whose clutch is never confirmed pulled is still aborted, never sent. Manual mode sends
-raw 100 ms shift pulses as `ManualMode.h` did. The console's `gb` shows state,
-counters and the last 16 transitions. The logic has been run on the host against
-stubbed clutch and CAN; not yet on hardware.
+`src/main_node/GearboxStateMachine.*`: the states, the transition table and the stacked
+downshifts. Unlike that one, it does not assume that every shift lands. It passes the
+tests below; it has not run on hardware yet.
+
+- **The box never leaves neutral for 1st or 2nd before the clutch is confirmed in.**
+  With the engine running that breaks the gearbox, and this node has no rpm yet, so it
+  holds always, in manual mode too. `_mayBe` keeps every position the box *could* be
+  in: a shift adds everywhere it may end, and only a report made after it narrows that
+  down. The first reports after a loose plug do not: the rear node had been holding
+  them back. While neutral is one of the positions, a press waits up to 1 s for the
+  driver's clutch, which is then held in until the rear node says where the box went
+  (at most 500 ms).
+- **The clutch position lets a shift go; the timers only give up.** A clutch not
+  confirmed pulled within 500 ms aborts the downshift. A shift not confirmed within
+  500 ms has failed, and the gear switch is believed again.
+- **Every press counts.** The rear node ignores a command until it is done with the last
+  one, about 0.25 s, so quick presses are kept here: downs stack, ups queue. A down
+  takes back one waiting up; an up cancels all the waiting downs.
+- **Between stacked downshifts the clutch goes back only to the bite point.** On the
+  ESP32 that was a voltage, so the servo was walked out a step at a time; it is a
+  position now, so it is commanded directly.
+- **Manual mode** sends raw 100 ms pulses as `ManualMode.h` did. One is refused while
+  the rear node is busy, or if it could take the box out of neutral or through it from
+  2nd to 1st with the clutch out.
+
+A shift command that cannot get onto the bus within 20 ms is withdrawn, so a loose plug
+cannot make it fire on reconnect. Each one carries a number (`data[7]`), and the rear
+node sends it back when that shift is over (`data[6]` of `CAN_REAR_ACK_COMPLETE`), so the
+report on an earlier shift cannot pass for this one's. The console's `gb` shows state,
+counters and the last 16 transitions; `status` counts withdrawn shifts and bus-offs.
 
 **Paddle → clutch response — ported** (`paddle.h`) from `HallSensorControl.h`: the
 linear / log / exp / smooth / power curves and the piecewise bite-zone map with its
 rounded corners, checked on the host against the ESP32's own formulas. The paddle
-drives the clutch while the gearbox is idle; the state machine owns it during a shift;
-manual mode is a straight map over the calibrated travel. Either paddle works the
-clutch (the further-pulled wins). Its settings live in the same calibration blob as
+drives the clutch while the gearbox is idle or waiting for it; the state machine owns it
+during a shift; manual mode is a straight map over the calibrated travel. Either paddle
+works the clutch (the further-pulled wins). Its settings live in the same calibration blob as
 the clutch (`cal`, `cal capture`, `cal set`, one `cal save`):
 
 - `paddle_l_idle` / `paddle_l_pulled` / `paddle_r_idle` / `paddle_r_pulled` — capture
@@ -204,15 +228,19 @@ reconfigures whatever it finds there. Analog goes through `hall_adc.h`.
 ## Tests
 
 `pio test -e native` runs the gearbox state machine, the clutch predicates, the
-calibration rules and the paddle curves on the PC, against a simulated servo, rear node,
-halls and flash (`test/support/sim.h`). It takes about two seconds and needs no board.
+calibration rules, the paddle curves and the input filter on the PC, against a simulated
+servo, rear node, contacts, halls and flash (`test/support/sim.h`). It takes a few
+seconds and needs no board.
 It does need a host `g++` on PATH; on Windows that is WinLibs MinGW-w64.
 
 What it covers is the logic: that no downshift is ever sent before the clutch is
-confirmed pulled, that a jammed servo or stale feedback aborts instead, the stacked
-downshift sequence with the rear node confirming early or late, the neutral paths, and
-every curve end to end in both servo directions. What it cannot cover is anything
-physical — bus timing, real servo travel, the solenoids.
+confirmed pulled, that a jammed servo or stale feedback aborts instead, that nothing
+leaves neutral without the clutch (also after a shift that missed or stopped halfway,
+with gear reports missing or held back by a loose plug, after a loop stall, and in
+manual mode), quick presses, the stacked downshift sequence with the rear node
+confirming early or late, the neutral paths, contact bounce and noise, and every curve
+end to end in both servo directions. What it cannot cover is anything physical — bus
+timing, real servo travel, the solenoids.
 
 ## Calibration UI
 
@@ -345,3 +373,22 @@ The sniffer's bring-up list, minus the steps it already answered:
    `cal capture trigger`. Then `cal save`.
 6. Watch `status` over a few thousand polls — `latency max` and `timeouts` are the two
    numbers that say whether this bus is trustworthy inside a shift.
+
+### Before it shifts a real gearbox
+
+1. Flash both nodes, never just this one. An older rear node redraws its display in the
+   middle of a shift, and the 40 ms neutral stroke then runs on through neutral into 1st
+   or 2nd. The ESP32 main node must be off the bus: it would send shifts too, and its
+   manual mode checks no clutch.
+2. `status` while the clutch goes over its full travel: the reported position must follow
+   it. Every shift that needs the clutch goes on that number.
+3. `cal capture trigger` where the clutch really lets go. The default, 60 % of travel, is
+   a placeholder.
+4. Engine off: select neutral from 1st and from 2nd, twenty times each. It is a timed
+   half stroke with the clutch out, so it must stop in neutral every time. If not, adjust
+   `neutral_up_ms` / `neutral_down_ms`. The 40 ms comes from the ESP32 node, and an older
+   rear node often stretched it.
+5. On the bench in 4th: pull the CAN plug, press UP once, plug back in. `status` must
+   count one withdrawn shift and no relay may click.
+6. Time a clutch pull from `gb`, DOWNSHIFT_CLUTCH_ENGAGING to DOWNSHIFT_SHIFTING.
+   `DOWNSHIFT_SERVO_TIMEOUT_MS` should be about twice that.

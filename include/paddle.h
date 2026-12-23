@@ -19,10 +19,11 @@
 //   settings in NVS, own save                fields in ClutchCal: one blob, one
 //                                              `cal save`
 //
-// Who drives the clutch, as on the ESP32: the paddle only while the gearbox is
-// idle; the state machine owns it during a shift. Manual mode maps the paddle
-// straight onto the calibrated travel (the ESP32 mapped 0..180 deg with no
-// limits — here the travel clamp still applies).
+// Who drives the clutch: the state machine during a shift, the paddle otherwise —
+// also while a shift out of neutral waits for the clutch, as the paddle is what
+// it waits for. Manual mode maps the paddle straight onto the calibrated travel
+// (the ESP32 mapped 0..180 deg with no limits — here the travel clamp still
+// applies).
 //
 // Either paddle works the clutch: the further-pulled one wins. A paddle whose
 // idle and pulled calibration are equal is ignored — that is how one paddle is
@@ -43,7 +44,7 @@ typedef enum {
 
 typedef enum {
     PADDLE_OFF = 0,             // someone else owns the clutch
-    PADDLE_CURVED,              // auto mode, gearbox idle
+    PADDLE_CURVED,              // auto mode, between shifts
     PADDLE_DIRECT,              // manual mode: linear over the calibrated travel
 } PaddleMode;
 

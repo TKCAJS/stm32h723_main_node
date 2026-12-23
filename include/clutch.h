@@ -87,10 +87,12 @@ float    clutch_pull_fraction();   // 0.0 at engaged, 1.0 at disengaged, clamped
 bool clutch_disengaged();
 bool clutch_just_engaged();
 
-// At the bite point, or on its engaged side — within 1 % of travel either
-// way, so a servo settling a count short still counts as arrived. False on
-// stale feedback. Used to hold between stacked downshifts.
-bool clutch_at_bite();
+// The clutch is in, for certain, and not about to leave: past the trigger and last
+// told to be past it, on a reading of just now, and not on its way out since the one
+// before. Both were asked for after `since`. This, not clutch_disengaged(), is what
+// may let a shift go: that one takes a reading for fresh for SERVO_STALE_MS, and the
+// clutch crosses its whole travel in half that time.
+bool clutch_confirmed_pulled(uint32_t since);
 
 // --- commands ---
 // All clamped to the calibrated travel, so a bad number cannot drive the arm
@@ -100,6 +102,9 @@ void clutch_command_pull(float fraction);   // 0.0 engaged .. 1.0 disengaged
 void clutch_release();                      // command the engaged limit
 void clutch_command_bite();                 // command the calibrated bite point
 uint16_t clutch_commanded();                // last target this node sent
+
+// Whichever of two positions holds the clutch in further.
+uint16_t clutch_further_in(uint16_t a, uint16_t b);
 
 // --- calibration ---
 const ClutchCal *clutch_cal();

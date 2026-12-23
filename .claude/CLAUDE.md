@@ -46,7 +46,9 @@ It is not PWM and its position is not a voltage. The servo (Wingxine ASMG-MD, na
 CAN) hangs off **FDCAN2**, separate from the bike bus on FDCAN1, and reports its
 position in counts. `clutch.h` is the only thing that should look at those counts;
 everything else asks it `clutch_disengaged()` / `clutch_just_engaged()`, which are
-the same two predicates the ESP32 node built out of `clutchVoltage`.
+the same two predicates the ESP32 node built out of `clutchVoltage`. The gearbox asks
+the stricter `clutch_confirmed_pulled()` before anything may leave neutral: see THE
+RULE in `gearbox.h`.
 
 There is no ADS1115, no divider, no feedback conductor and no `clutchVoltage`. If a
 port from the T89 repo reaches for one, it is reaching for the old I/O layer.

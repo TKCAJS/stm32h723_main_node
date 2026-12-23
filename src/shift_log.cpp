@@ -47,9 +47,8 @@ void shift_log_start(uint8_t from, uint8_t to, uint8_t kind) {
     _cur.rpm  = _rpm;
 }
 
-void shift_log_gear_changed(uint8_t newGear, uint8_t oldGear) {
-    if (!_active) return;
-    if (oldGear == _cur.from && newGear == _cur.to) _finish(true, millis() - _cur.ms);
+void shift_log_gear_changed(uint8_t gear) {
+    if (_active && gear == _cur.to) _finish(true, millis() - _cur.ms);
 }
 
 void shift_log_tick(uint16_t rpm) {

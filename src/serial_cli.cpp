@@ -117,8 +117,9 @@ static void _print_status() {
         _p("hall         L %u  R %u\r\n", _s->hallLeft, _s->hallRight);
         _p("loop max     %lu us   inputs dropped %lu\r\n",
            (unsigned long)_s->maxLoopUs, (unsigned long)_s->inputsDropped);
-        _p("main bus     rx %lu  gear age %lu ms  live %s\r\n",
-           (unsigned long)_s->canRxCount, (unsigned long)_s->canGearAgeMs, _yn(_s->canLive));
+        _p("main bus     rx %lu  gear age %lu ms  live %s  busoff %lu  shifts withdrawn %lu\r\n",
+           (unsigned long)_s->canRxCount, (unsigned long)_s->canGearAgeMs, _yn(_s->canLive),
+           (unsigned long)_s->canBusOffs, (unsigned long)_s->canWithdrawn);
     }
 
     _p("-- servo bus -------------------------------\r\n");
@@ -469,8 +470,8 @@ static void _dispatch(char *line) {
            paddle_position() / 100, paddle_position() % 100, paddle_target(),
            paddle_curve_name(c->curve));
         _p("control     %s\r\n", paddle_override() ? "OFF (console holds the clutch)"
-                                 : (_s && _s->manualMode) ? "direct (manual mode)"
-                                 : gearbox_is_idle() ? "curve" : "off — gearbox is shifting");
+                                 : gearbox_holds_clutch() ? "off — gearbox is shifting"
+                                 : (_s && _s->manualMode) ? "direct (manual mode)" : "curve");
         _p("faults      %lu   (readings outside a paddle's range, treated as idle)\r\n",
            (unsigned long)paddle_fault_count());
         return;

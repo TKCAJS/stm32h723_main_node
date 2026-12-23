@@ -4,9 +4,9 @@
 // machine, and a diagnostic readout.
 //
 // The state machine (gearbox.h) is a port of src/main_node/GearboxStateMachine.*
-// in the T89 repo — the logic is unchanged, only the I/O underneath it was
-// replaced. What was PWM out and an ADS1115 voltage in is a servo on its own
-// CAN bus, commanded and read in counts (clutch.h).
+// in the T89 repo, and holds THE RULE: nothing leaves neutral before the clutch
+// is confirmed in. What was PWM out and an ADS1115 voltage in is a servo on its
+// own CAN bus, commanded and read in counts (clutch.h).
 //
 // The paddle->clutch response curve (paddle.h) is a port of HallSensorControl.h.
 //
@@ -54,44 +54,47 @@ static uint32_t _loopStalls = 0;
 static uint32_t _upCount = 0, _downCount = 0, _neutralCount = 0, _markCount = 0;
 static bool     _manualMode = false;
 
+// The switch counts once it has stood still this long, so noise on its wire
+// cannot change the mode.
+#define MODE_SETTLE_MS  50
+
+// A switch, not a long-press. The ESP32 node overloaded a button hold for this; a
+// rider in leathers should not have to time a press. Read as a level, so there is
+// no edge to miss, and never acted on in the middle of a shift.
+static void update_mode() {
+    static uint32_t agreedMs = 0;
+    const bool on = inputs_level(INPUT_MANUAL_MODE);
+    if (on == _manualMode) agreedMs = millis();
+    else if (millis() - agreedMs >= MODE_SETTLE_MS && !gearbox_mode_locked()) _manualMode = on;
+}
+
 static void handle_input(const InputEvent *e) {
     switch (e->id) {
         // Auto mode: presses go to the state machine. Manual mode: raw shift
-        // pulses to the rear node — no clutch, no interlock — as ManualMode.h
-        // did on the ESP32 node. Neutral has no manual action.
+        // pulses to the rear node, and the clutch is the driver's. Neutral has
+        // no manual action.
         case INPUT_SHIFT_UP:
-            if (!e->pressed) break;
             _upCount++;
             if (_manualMode) gearbox_manual_shift(true);
             else             gearbox_shift_up_pressed();
             break;
 
         case INPUT_SHIFT_DOWN:
-            if (!e->pressed) break;
             _downCount++;
             if (_manualMode) gearbox_manual_shift(false);
             else             gearbox_shift_down_pressed();
             break;
 
         case INPUT_NEUTRAL:
-            if (!e->pressed) break;
             _neutralCount++;
             if (!_manualMode) gearbox_neutral_pressed();
-            break;
-
-        // A switch, not a long-press. The ESP32 node overloaded a button hold
-        // for this; a rider in leathers should not have to time a press.
-        case INPUT_MANUAL_MODE:
-            _manualMode = e->pressed;
             break;
 
         // Stamps the moment into the log so a session can be searched for
         // "that felt wrong" rather than scrubbed end to end.
         case INPUT_LOG_MARK:
-            if (e->pressed) {
-                _markCount++;
-                sd_log_line("MARK,%lu", (unsigned long)_markCount);
-            }
+            _markCount++;
+            sd_log_line("MARK,%lu", (unsigned long)_markCount);
             break;
 
         default:
@@ -106,9 +109,7 @@ void setup() {
     status_lcd_banner("T89 MAIN H723", true);
 
     inputs_init();
-    // A switch, so read where it already sits: one left ON across a power
-    // cycle produces no edge, and would otherwise boot into auto.
-    _manualMode = inputs_level(INPUT_MANUAL_MODE);
+    _manualMode = inputs_level(INPUT_MANUAL_MODE);  // one left ON must not boot into auto
 
     if (!hall_adc_init()) {
         status_lcd_banner("ADC FAIL", false);
@@ -148,6 +149,8 @@ void setup() {
 void loop() {
     const uint32_t loopStartUs = micros();
 
+    update_mode();
+
     // Drain every queued paddle event. These were timestamped in the handler,
     // so their timing is already recorded no matter how late we got here.
     InputEvent e;
@@ -164,14 +167,14 @@ void loop() {
     gearbox_tick(_manualMode);
 
     // Paddle -> clutch, after the state machine so it knows who owns the
-    // clutch this pass: the paddle while the gearbox is idle, the state
-    // machine during a shift (as the ESP32's clutch task stood off whenever
-    // the gearbox was not idle). Manual mode is a straight map.
+    // clutch this pass: the state machine during a shift, otherwise the paddle.
+    // That includes a press waiting for the clutch: the paddle is what it waits
+    // for. Manual mode is a straight map.
     const uint16_t hallL = hall_read_left();
     const uint16_t hallR = hall_read_right();
-    paddle_tick(hallL, hallR, _manualMode        ? PADDLE_DIRECT
-                            : gearbox_is_idle()  ? PADDLE_CURVED
-                                                 : PADDLE_OFF);
+    paddle_tick(hallL, hallR, gearbox_holds_clutch() ? PADDLE_OFF
+                            : _manualMode            ? PADDLE_DIRECT
+                                                     : PADDLE_CURVED);
 
     // TODO: rpm from the TIM2 hardware counter (PA0), once wired.
     uint16_t rpm = 0;
@@ -208,6 +211,8 @@ void loop() {
     s.canRxCount        = can_rx_count();
     s.canGearAgeMs      = can_gear_age_ms();
     s.canLive           = can_bus_live();
+    s.canBusOffs        = can_bus_off_count();
+    s.canWithdrawn      = can_shifts_withdrawn();
 
     const ServoStatus *sv = servo_status();
     s.servoRxCount      = sv->rxCount;

@@ -124,7 +124,7 @@
 
 
 // ---------------------------------------------------------------------------
-// Inputs — all EXTI, all distinct pin numbers (see note 1 at top)
+// Inputs — distinct pin numbers, as the presses are EXTI (see note 1 at top)
 // ---------------------------------------------------------------------------
 // The whole point of the migration: a paddle press raises an interrupt and is
 // timestamped immediately. It cannot be missed by a busy main loop, which is
@@ -135,7 +135,7 @@
 #define PIN_SHIFT_UP        PB4     // EXTI4
 #define PIN_SHIFT_DOWN      PB5     // EXTI5
 #define PIN_NEUTRAL         PB6     // EXTI6
-#define PIN_MANUAL_MODE     PB7     // EXTI7  — real toggle switch, not a long-press
+#define PIN_MANUAL_MODE     PB7     // real toggle switch, not a long-press: read as a level
 #define PIN_LOG_MARK        PB8     // EXTI8  — stamp a marker into the SD log
 
 // Diagnostic encoder (KY-040). Driver lifts straight from

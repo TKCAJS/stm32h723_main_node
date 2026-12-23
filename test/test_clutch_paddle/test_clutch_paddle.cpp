@@ -95,31 +95,74 @@ static void test_a_corrupt_or_old_blob_is_refused() {
 // ---------------------------------------------------------------------------
 
 static void test_clutch_predicates_follow_the_position() {
-    sim.servoPos = cal()->engagedCounts;
+    sim_reading(cal()->engagedCounts, sim.ms);
     TEST_ASSERT_FALSE(clutch_disengaged());
     TEST_ASSERT_FALSE(clutch_just_engaged());
-    TEST_ASSERT_TRUE(clutch_at_bite());                             // on its engaged side counts
 
-    sim.servoPos = cal()->biteCounts + 10;
+    sim_reading(cal()->biteCounts + 10, sim.ms);
     TEST_ASSERT_FALSE(clutch_disengaged());
     TEST_ASSERT_TRUE(clutch_just_engaged());
 
-    sim.servoPos = cal()->triggerCounts;
+    sim_reading(cal()->triggerCounts, sim.ms);
     TEST_ASSERT_TRUE(clutch_disengaged());
     TEST_ASSERT_FALSE(clutch_just_engaged());
-    TEST_ASSERT_FALSE(clutch_at_bite());
+}
+
+// Two readings 20 ms apart, the last one just in. Is that a clutch that is in and stays in?
+static bool confirmed_after(uint16_t before, uint16_t last) {
+    sim.ms += 20;
+    sim_reading(before, sim.ms - 1);
+    sim.ms += 20;
+    sim_reading(last, sim.ms - 1);
+    TEST_ASSERT_TRUE_MESSAGE(clutch_disengaged(), "not a case for this test");
+    return clutch_confirmed_pulled(sim.ms - 25);
+}
+
+static void run_confirmed_pulled() {
+    const uint16_t in     = cal()->disengagedCounts;
+    const int      travel = (int)cal()->engagedCounts - in;
+    clutch_command_pull(1.0f);
+    TEST_ASSERT_TRUE(confirmed_after(in, in));
+    TEST_ASSERT_FALSE_MESSAGE(clutch_confirmed_pulled(sim.ms - 21), "one reading since the press will not do");
+
+    clutch_command_bite();
+    TEST_ASSERT_FALSE_MESSAGE(clutch_confirmed_pulled(sim.ms - 25), "it was told to leave");
+    clutch_command_pull(1.0f);
+
+    sim.ms += 40;
+    TEST_ASSERT_TRUE(clutch_disengaged());
+    TEST_ASSERT_FALSE_MESSAGE(clutch_confirmed_pulled(sim.ms - 100), "too old, though asked for after the press");
+
+    TEST_ASSERT_FALSE_MESSAGE(confirmed_after(in, in + travel / 5), "it is on its way out");
+    TEST_ASSERT_TRUE_MESSAGE(confirmed_after(in + travel / 5, in), "it is on its way in");
+    TEST_ASSERT_TRUE_MESSAGE(confirmed_after(in, in + travel / 200), "that is only jitter");
+}
+
+static void test_confirmed_pulled_needs_two_new_readings_of_a_clutch_that_stays_in() {
+    run_confirmed_pulled();
+    reverse_servo_direction();
+    run_confirmed_pulled();
+}
+
+static void test_further_in_works_in_both_servo_directions() {
+    const ClutchCal *c = cal();
+    TEST_ASSERT_EQUAL_UINT16(c->disengagedCounts, clutch_further_in(c->biteCounts, c->disengagedCounts));
+    TEST_ASSERT_EQUAL_UINT16(c->biteCounts, clutch_further_in(c->biteCounts, c->engagedCounts));
+    reverse_servo_direction();
+    TEST_ASSERT_EQUAL_UINT16(c->disengagedCounts, clutch_further_in(c->biteCounts, c->disengagedCounts));
+    TEST_ASSERT_EQUAL_UINT16(c->biteCounts, clutch_further_in(c->biteCounts, c->engagedCounts));
 }
 
 static void test_clutch_predicates_work_with_the_servo_reversed() {
     reverse_servo_direction();
 
-    sim.servoPos = cal()->engagedCounts;
+    sim_reading(cal()->engagedCounts, sim.ms);
     TEST_ASSERT_FALSE(clutch_disengaged());
 
-    sim.servoPos = cal()->biteCounts - 10;
+    sim_reading(cal()->biteCounts - 10, sim.ms);
     TEST_ASSERT_TRUE(clutch_just_engaged());
 
-    sim.servoPos = cal()->triggerCounts - 1;
+    sim_reading(cal()->triggerCounts - 1, sim.ms);
     TEST_ASSERT_TRUE(clutch_disengaged());
     TEST_ASSERT_TRUE(clutch_pull_fraction() > 0.6f);
 
@@ -128,20 +171,19 @@ static void test_clutch_predicates_work_with_the_servo_reversed() {
 }
 
 static void test_stale_feedback_never_reads_as_pulled() {
-    sim.servoPos = cal()->disengagedCounts;
+    sim_reading(cal()->disengagedCounts, sim.ms);
     sim.servoLink = false;
     TEST_ASSERT_FALSE(clutch_disengaged());
     TEST_ASSERT_FALSE(clutch_just_engaged());
-    TEST_ASSERT_FALSE(clutch_at_bite());
 }
 
 static void test_commands_are_clamped_to_the_calibrated_travel() {
     clutch_command_counts(0);
-    TEST_ASSERT_EQUAL_UINT16(cal()->engagedCounts, sim.servoCmd);
+    TEST_ASSERT_EQUAL_UINT16(cal()->engagedCounts, sim.servoNext);
     clutch_command_counts(0x7FFF);
-    TEST_ASSERT_EQUAL_UINT16(cal()->disengagedCounts, sim.servoCmd);
+    TEST_ASSERT_EQUAL_UINT16(cal()->disengagedCounts, sim.servoNext);
     clutch_command_pull(2.0f);
-    TEST_ASSERT_EQUAL_UINT16(cal()->disengagedCounts, sim.servoCmd);
+    TEST_ASSERT_EQUAL_UINT16(cal()->disengagedCounts, sim.servoNext);
 }
 
 // ---------------------------------------------------------------------------
@@ -301,6 +343,8 @@ int main(int, char **) {
     RUN_TEST(test_a_corrupt_or_old_blob_is_refused);
     RUN_TEST(test_clutch_predicates_follow_the_position);
     RUN_TEST(test_clutch_predicates_work_with_the_servo_reversed);
+    RUN_TEST(test_confirmed_pulled_needs_two_new_readings_of_a_clutch_that_stays_in);
+    RUN_TEST(test_further_in_works_in_both_servo_directions);
     RUN_TEST(test_stale_feedback_never_reads_as_pulled);
     RUN_TEST(test_commands_are_clamped_to_the_calibrated_travel);
     RUN_TEST(test_paddle_position_from_the_halls);

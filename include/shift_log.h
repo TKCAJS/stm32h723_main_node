@@ -35,7 +35,7 @@ typedef struct {
 
 // Called by the gearbox state machine.
 void shift_log_start(uint8_t from, uint8_t to, uint8_t kind);
-void shift_log_gear_changed(uint8_t newGear, uint8_t oldGear);
+void shift_log_gear_changed(uint8_t gear);
 
 // Call every loop pass: keeps the RPM a new shift is stamped with, and times
 // out a shift nobody confirmed.
