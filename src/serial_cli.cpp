@@ -8,6 +8,7 @@
 #include "clutch.h"
 #include "gearbox.h"
 #include "paddle.h"
+#include "rpm.h"
 #include "cal_store.h"
 #include "sd_log.h"
 #include "shift_log.h"
@@ -204,6 +205,19 @@ static void _print_sd() {
     _p("dropped      %lu lines\r\n", (unsigned long)s->linesDropped);
 }
 
+static void _print_rpm() {
+    RpmStats s;
+    rpm_stats(&s);
+    _p("\r\n-- rpm -------------------------------------\r\n");
+    _p("rpm          %u   engine %s\r\n", rpm(), rpm_engine_running() ? "RUNNING" : "stopped");
+    _p("teeth        %s   last %lu us   %u a turn\r\n", s.locked ? "locked" : "not found",
+       (unsigned long)s.toothUs, RPM_TEETH);
+    _p("counted      %lu   noise refused %lu   missed %lu\r\n", (unsigned long)s.teeth,
+       (unsigned long)s.noise, (unsigned long)s.missed);
+    _p("lost         track %lu   whole signal %lu\r\n", (unsigned long)s.relocks,
+       (unsigned long)s.drops);
+}
+
 static void _print_shifts() {
     _p("\r\n-- shifts ----------------------------------\r\n");
     _p("total %lu   failed %lu   average %u ms\r\n", (unsigned long)shift_log_total(),
@@ -234,6 +248,7 @@ static void _print_help() {
        "gb                  gearbox state, counters, last transitions\r\n"
        "shifts              shift times: totals and the last 16\r\n"
        "sd                  SD log: file, bytes written, worst write time\r\n"
+       "rpm                 engine speed, noise refused, dropouts\r\n"
        "mark                write a test MARK line to the SD log\r\n"
        "mon [ms|off]        stream one live line (default 250 ms)\r\n"
        "trace on|off        stream raw servo-bus frames\r\n"
@@ -355,6 +370,7 @@ static void _dispatch(char *line) {
     if (!strcmp(cmd, "gb"))                        { _print_gearbox(); return; }
     if (!strcmp(cmd, "shifts"))                    { _print_shifts(); return; }
     if (!strcmp(cmd, "sd"))                        { _print_sd(); return; }
+    if (!strcmp(cmd, "rpm"))                       { _print_rpm(); return; }
     if (!strcmp(cmd, "mark"))                      { sd_log_line("MARK,console"); _p("mark queued\r\n"); return; }
 
     if (!strcmp(cmd, "mon")) {
@@ -417,7 +433,7 @@ static void _dispatch(char *line) {
     if (!strcmp(cmd, "readid"))  { servo_request_read_id();  _p("0xFD queued\r\n"); return; }
     if (!strcmp(cmd, "readpid")) { servo_request_read_pid(); _p("0x06 queued\r\n"); return; }
     if (!strcmp(cmd, "readcfg")) { servo_request_read_cfg(); _p("0x04 queued\r\n"); return; }
-    if (!strcmp(cmd, "clear"))   { servo_clear_counters(); _outDropped = 0; _p("counters cleared\r\n"); return; }
+    if (!strcmp(cmd, "clear"))   { servo_clear_counters(); rpm_clear_counters(); _outDropped = 0; _p("counters cleared\r\n"); return; }
 
     if (!strcmp(cmd, "pos")) {
         if (!_num(argv[1], &n) || n < 0 || n > asmg::kPositionMax) {

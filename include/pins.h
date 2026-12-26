@@ -91,12 +91,13 @@
 
 
 // ---------------------------------------------------------------------------
-// RPM — MAX9926 clean digital pulse into a hardware counter
+// RPM — MAX9926 clean digital pulse, timed by a hardware counter
 // ---------------------------------------------------------------------------
-// TIM2 in external-clock mode is the direct equivalent of the ESP32's PCNT:
-// the counter advances in hardware, the CPU only reads it. TIM2 is 32-bit, so
-// unlike PCNT's int16 there is no wrap to manage. The timer's input filter
-// (ICxF) replaces pcnt_set_filter_value(800) (~10 us).
+// TIM2 captures: it stamps every tooth with its own 1 us count, so the timing
+// does not depend on when the CPU gets to it. TIM2 is 32-bit and only differences
+// are used, so there is no wrap to manage. The timer's input filter reaches
+// 3.8 us, short of the ESP32's pcnt_set_filter_value(800) (~10 us); rpm.h refuses
+// the pulses that are left.
 //
 // Keeping the MAX9926 for now — its adaptive peak threshold tracks a VR
 // amplitude that varies ~1000:1 across the rev range, which an internal
@@ -112,7 +113,7 @@
 //
 // On the carrier the MAX9926's open-drain output is pulled up to 3.3 V (R28) and
 // squared up by a Schmitt buffer (U3), which does not invert.
-#define PIN_RPM_IN          PA0     // TIM2_CH1/ETR, AF1 — J10 pin 17, J4 SIG via U3
+#define PIN_RPM_IN          PA0     // TIM2_CH1, AF1 — J10 pin 17, J4 SIG via U3
 
 // ---------------------------------------------------------------------------
 // 16x16 NeoMatrix (4x 8x8 WS2812 panels)

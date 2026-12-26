@@ -14,7 +14,7 @@ typedef struct {
     uint8_t  gear;              // GEAR_UNKNOWN if the rear node has not reported
     bool     gearValid;
     uint16_t rpm;
-    bool     engineRunning;     // rpm at or above ENGINE_RUNNING_RPM — `cal save` is deferred
+    bool     engineRunning;     // see rpm_engine_running() — `cal save` is deferred
     bool     manualMode;
 
     // --- gearbox state machine ---

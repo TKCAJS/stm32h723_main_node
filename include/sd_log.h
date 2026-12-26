@@ -10,6 +10,7 @@
 //     1234,BOOT,cal=flash
 //     98211,SHIFT,3,4,9150,212,up,1        from,to,rpm,time_ms,kind,ok
 //     99870,MARK,2
+//     101302,RPMLOST,8950                  the reading died on a running engine
 //
 // THE RULE, from pins.h: writes go to a RAM ring and reach the card only when
 // the caller says the gearbox is idle. Never inside a shift.

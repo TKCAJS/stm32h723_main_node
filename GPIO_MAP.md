@@ -18,7 +18,7 @@ already on the core board (LCD, SD slot, USB-C, onboard button) or on an expansi
 | **PB13** | **FDCAN2_TX (servo bus)** | J11-43 → U2 → J5 H/L |
 | **PA2** | **HALL_LEFT (ADC12_INP14)** | J10-19 → J2 HL, through the 5 V divider |
 | **PA3** | **HALL_RIGHT (ADC12_INP15)** | J10-20 → J2 HR, through the 5 V divider |
-| **PA0** | **RPM_IN (TIM2_CH1/ETR)** — also the variant's default UART4 TX, see note | J10-17 → U3 → J4 SIG |
+| **PA0** | **RPM_IN (TIM2_CH1)** — also the variant's default UART4 TX, see note | J10-17 → U3 → J4 SIG |
 | **PC6** | **MATRIX_DATA (NeoMatrix, TIM8_CH1)** | J11-32 → U1 → J6 DATA |
 | **PC4** | **SHIFT_UP (EXTI4)** | J10-25 → J2 UP |
 | **PC5** | **SHIFT_DOWN (EXTI5)** | J10-26 → J2 DN |

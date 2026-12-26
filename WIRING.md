@@ -69,7 +69,7 @@ sockets. Mark both halves.
 |---|---|---|---|---|
 | 1 | 5V | — | MAX9926 board supply | — |
 | 2 | GND | — | MAX9926 board GND, and the cable shield | — |
-| 3 | SIG | PA0 | MAX9926 digital output | not yet |
+| 3 | SIG | PA0 | MAX9926 digital output | yes |
 | 4 | RTN | — | signal return, twisted with SIG | — |
 
 - The output is open-drain and the carrier pulls it up to 3.3 V. Check that the MAX9926

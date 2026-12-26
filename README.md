@@ -35,7 +35,7 @@ Full detail and rationale in `include/pins.h`. Summary:
 | FDCAN1 — bike bus | PD0 RX / PD1 TX | same as `stm32h723_transmitter_node`, 500k classic |
 | FDCAN2 — servo bus | **PB12 RX / PB13 TX** | clutch servo only, 250k classic |
 | Paddle halls | PA2 / PA3 | ADC2, single-ended — the only analog left |
-| RPM | PA0 | TIM2 external clock — the PCNT equivalent, 32-bit |
+| RPM | PA0 | TIM2 input capture, one timestamp per tooth |
 | NeoMatrix | **PC6** | TIM8_CH1 + DMA — moved off PA8, which USB claims |
 | Paddles/switches | PC4, PC5, PB0, PB1, PE7 | EXTI, distinct pin numbers, active LOW |
 | ARM/SAFE | PB10 | wired on the carrier, not read by the firmware |
@@ -152,8 +152,8 @@ downshifts. Unlike that one, it does not assume that every shift lands. It passe
 tests below; it has not run on hardware yet.
 
 - **The box never leaves neutral for 1st or 2nd before the clutch is confirmed in.**
-  With the engine running that breaks the gearbox, and this node has no rpm yet, so it
-  holds always, in manual mode too. `_mayBe` keeps every position the box *could* be
+  With the engine running that breaks the gearbox, and a dead rpm signal looks just like
+  a stopped engine, so it holds always, in manual mode too. `_mayBe` keeps every position the box *could* be
   in: a shift adds everywhere it may end, and only a report made after it narrows that
   down. The first reports after a loose plug do not: the rear node had been holding
   them back. While neutral is one of the positions, a press waits up to 1 s for the
@@ -223,7 +223,26 @@ the number that says whether a card is fit to ride with. The SD library's own wa
 the card have no time limit; `sd_log.cpp` bounds them at 500 ms, so a card that dies
 mid-ride costs one stall of about a second and the rest of the log, not the node.
 
-Not yet: RPM counter, NeoMatrix driver.
+**Engine speed — written, not yet tried on an engine** (`rpm.h`). TIM2 stamps every pulse
+from the MAX9926 in hardware and the reading covers the last full turn, 12 teeth. The
+ESP32 counted pulses in 100 ms windows instead.
+
+- A pulse that comes too soon after the last tooth is refused; a tooth that never comes is
+  filled in from the gap. Simulated ignition noise at two sparks a turn moves the reading
+  by less than 1 %.
+- It needs two clean turns to start reading, so stray pulses on a stopped engine hardly
+  ever show as rpm: in simulation at most a flicker below about 1300 rpm, under 0.5 % of
+  the time, at up to 200 strays a second. From about 5000 a second they look like teeth.
+- A signal lost for less than 300 ms is bridged. Longer, and the reading goes to 0 and an
+  `RPMLOST` line goes into the SD log with the speed it fell from.
+- A stalled loop cannot fake a zero: the handler does the timing.
+- `rpm` on the console shows the counters. **`noise refused` climbing, or any `whole signal`
+  losses, is wiring or interference**, and the thing to look at on the first run.
+
+First check on the engine: compare it with the bike's own tacho at idle and at a few
+thousand rpm. A steady multiple out means `RPM_TEETH` is wrong for the wheel.
+
+Not yet: NeoMatrix driver.
 
 **Never call `analogRead()` in this project.** It resolves most pins to ADC1 and
 reconfigures whatever it finds there. Analog goes through `hall_adc.h`.
@@ -231,9 +250,9 @@ reconfigures whatever it finds there. Analog goes through `hall_adc.h`.
 ## Tests
 
 `pio test -e native` runs the gearbox state machine, the clutch predicates, the
-calibration rules, the paddle curves and the input filter on the PC, against a simulated
-servo, rear node, contacts, halls and flash (`test/support/sim.h`). It takes a few
-seconds and needs no board.
+calibration rules, the paddle curves, the input filter and the rpm logic on the PC,
+against a simulated servo, rear node, contacts, halls, flash and engine
+(`test/support/sim.h`, `test/test_rpm`). It takes a few seconds and needs no board.
 It does need a host `g++` on PATH; on Windows that is WinLibs MinGW-w64.
 
 What it covers is the logic: that no downshift is ever sent before the clutch is
@@ -317,6 +336,7 @@ be the thing that stalls `loop()`.
 
 ```
 status              full health dump: both buses, clutch, loop time
+rpm                 engine speed, noise refused, dropouts
 mon [ms|off]        one live line, streaming
 trace on|off        raw servo-bus frames — ms, direction, ID, 8 bytes
 
@@ -348,8 +368,9 @@ and `pull` stay inside them.
 
 Two rules, enforced not just documented:
 
-- **`cal save` never runs with the engine running** (rpm ≥ `ENGINE_RUNNING_RPM`): it is
-  queued and written the moment the engine stops. Everything else — `pos`, `pull`,
+- **`cal save` never runs with the engine running** (`rpm_engine_running()`: 500 rpm
+  and up, and for 2 s after): it is queued and written once the engine has stopped. If the
+  rpm signal is dead the node cannot tell, so do not save with the engine running. Everything else — `pos`, `pull`,
   `cal capture`, `cal set` — works with the engine running, which is how bite points
   are found.
 - **Values live in this node's own flash** (`cal_store.cpp`, last 128 KB sector).

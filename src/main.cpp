@@ -10,7 +10,9 @@
 //
 // The paddle->clutch response curve (paddle.h) is a port of HallSensorControl.h.
 //
-// Not yet: the RPM counter and the NeoMatrix.
+// Engine speed (rpm.h) is timed tooth by tooth in hardware.
+//
+// Not yet: the NeoMatrix.
 //
 // The rule this node exists to enforce: nothing in loop() may block. No bus
 // wait, no delay(), no retry loop. Paddles arrive by interrupt and are already
@@ -26,6 +28,7 @@
 #include "gearbox.h"
 #include "paddle.h"
 #include "hall_adc.h"
+#include "rpm.h"
 #include "status_lcd.h"
 #include "serial_cli.h"
 #include "node_status.h"
@@ -43,13 +46,6 @@
 static uint32_t _maxLoopUs  = 0;
 static uint32_t _loopStalls = 0;
 #define LOOP_STALL_US 20000
-
-// At or above this the engine counts as running, and `cal save` — which stalls
-// the core for the flash erase — is deferred until it stops. Calibration itself
-// (capture, set, jogging the clutch) works with the engine running; that is
-// how a bite point is found. Until the RPM counter is wired rpm reads 0, so a
-// save always goes straight through on the bench.
-#define ENGINE_RUNNING_RPM  500
 
 static uint32_t _upCount = 0, _downCount = 0, _neutralCount = 0, _markCount = 0;
 static bool     _manualMode = false;
@@ -109,6 +105,7 @@ void setup() {
     status_lcd_banner("T89 MAIN H723", true);
 
     inputs_init();
+    rpm_init();
     _manualMode = inputs_level(INPUT_MANUAL_MODE);  // one left ON must not boot into auto
 
     if (!hall_adc_init()) {
@@ -176,19 +173,26 @@ void loop() {
                             : _manualMode            ? PADDLE_DIRECT
                                                      : PADDLE_CURVED);
 
-    // TODO: rpm from the TIM2 hardware counter (PA0), once wired.
-    uint16_t rpm = 0;
-    can_tick(rpm, _manualMode);
+    rpm_tick();
+    can_tick(rpm(), _manualMode);
 
-    shift_log_tick(rpm);
+    // A reading that dies on a running engine is a wiring or noise fault. Log it, so
+    // a session can be searched for it.
+    uint16_t droppedFrom;
+    if (rpm_take_drop(&droppedFrom)) sd_log_line("RPMLOST,%u", droppedFrom);
+
+    shift_log_tick(rpm());
     // The card is only ever touched with the gearbox idle — never inside a shift.
     sd_log_tick(gearbox_is_idle());
 
     StatusInfo s = {};
     s.gear              = can_gear();
     s.gearValid         = can_gear_valid();
-    s.rpm               = rpm;
-    s.engineRunning     = rpm >= ENGINE_RUNNING_RPM;
+    // While the engine counts as running, `cal save` — which stalls the core for the
+    // flash erase — waits for it to stop. Calibration itself (capture, set, jogging the
+    // clutch) works with it running; that is how a bite point is found.
+    s.rpm               = rpm();
+    s.engineRunning     = rpm_engine_running();
     s.manualMode        = _manualMode;
     s.gbState           = (uint8_t)gearbox_state();
     s.gbShifting        = gearbox_is_shifting();
