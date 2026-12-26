@@ -13,7 +13,7 @@
 uint32_t millis();
 
 // --- pins, for inputs.cpp ---
-enum { PB4, PB5, PB6, PB7, PB8, SIM_PINS };
+enum { PC4, PC5, PB0, PB1, PE7, SIM_PINS };
 enum { LOW, HIGH };
 enum { INPUT_PULLUP };
 enum { CHANGE };

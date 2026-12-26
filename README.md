@@ -1,7 +1,8 @@
-# T89 main node — STM32H723ZGT6
+# T89 main node — STM32H723VGT6
 
-Replacement for the ESP32-S3 main node. Bench/bring-up stage; nothing is wired yet,
-so the pin map in `include/pins.h` is a proposal to argue with, not a record.
+Replacement for the ESP32-S3 main node. Bench/bring-up stage. The pin map in
+`include/pins.h` matches the main node carrier PCB, rev T, so changing a pin there means
+changing the board.
 
 ## Why move
 
@@ -36,9 +37,9 @@ Full detail and rationale in `include/pins.h`. Summary:
 | Paddle halls | PA2 / PA3 | ADC2, single-ended — the only analog left |
 | RPM | PA0 | TIM2 external clock — the PCNT equivalent, 32-bit |
 | NeoMatrix | **PC6** | TIM8_CH1 + DMA — moved off PA8, which USB claims |
-| NeoMatrix | PA8 | TIM1_CH1 + DMA |
-| Paddles/switches | PB4–PB9 | EXTI, distinct pin numbers, active LOW |
-| Encoder | PE0/PE1/PE2 | KY-040, driver lifts from the transmitter node |
+| Paddles/switches | PC4, PC5, PB0, PB1, PE7 | EXTI, distinct pin numbers, active LOW |
+| ARM/SAFE | PB10 | wired on the carrier, not read by the firmware |
+| Expansion | PC0/PC1, PB8/PB9, PD14/PD15, PB14/PB15 | carrier headers J7–J9, unused |
 | Status LCD | PE10–PE14 | onboard ST7735, fixed by the board |
 | SD | PC8–PC12, PD2 | SDMMC1 4-bit |
 | USB CDC | PA11 / PA12 | calibration link (the console also runs on a UART) |
@@ -57,7 +58,7 @@ entirely rather than improved:
 - **No feedback in.** The servo reports its own position, in counts, in reply to a
   `0x07` poll — along with present current, which the pot never offered.
 - **No divider, no feedback conductor, no ADS1115, no `clutchVoltage`.** PC0/PC1 and
-  PA6 come out of the loom and are left unassigned in `pins.h`.
+  PA6 come out of the loom. PC0/PC1 are spare on carrier header J8.
 
 What the differential read was buying — rejection of ground bounce across the loom —
 is not needed by a number that was never analog on the wire. What it could never buy
@@ -129,8 +130,10 @@ works**: `sd_log.cpp` mounts the onboard card and writes to it on these pins.
 
 What genuinely remains is wiring, not pin choice:
 
-- The servo bus needs its own transceiver and its own 120 Ω termination pair. It is a
-  second bus, not a stub off the first.
+- The servo bus has its own transceiver and split 120 Ω termination on the carrier. It is
+  a second bus, not a stub off the first. The far end still needs its own 120 Ω.
+- The paddles need capturing again on the carrier, because its hall inputs go through a
+  divider.
 - USB is data-only: the node is bike-powered, so nothing should draw from the host's
   VBUS or feed back into it.
 - The `[VERIFY]` items in `asmg_md_can.h` — reply arbitration ID and 16-bit word order

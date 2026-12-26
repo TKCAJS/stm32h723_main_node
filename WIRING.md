@@ -1,134 +1,136 @@
-# Wiring sheet — test module
+# Wiring sheet — main node carrier PCB, rev T
 
-Bench wiring checklist for the STM32H723ZG (WeAct) main node. Pin choices come from
-`include/pins.h`, which is the source of truth; `GPIO_MAP.md` is the short table. This
-sheet adds what each pin connects to, the parts it needs, and whether firmware drives
-it yet.
+What each connector on the carrier goes to, and whether firmware drives it yet. Pin
+choices come from `include/pins.h`, which is the source of truth; `GPIO_MAP.md` is the
+short table.
 
-**Logic is 3.3 V everywhere.** No 5 V signal goes straight onto any pin in this list,
-and the two analog inputs in particular must never see more than 3.3 V.
+J1–J6 are MX3.0 / Micro-Fit 3.0 double-row connectors. The signal names are printed on the
+**underside** of the board beside each pin. Wire by those names.
 
-**Driver column:** *yes* = firmware in this repo drives the pin today; *not yet* = the
-pin is reserved but no driver exists, so wiring it is safe but nothing will happen.
+**Driver column:** *yes* = firmware in this repo drives the pin today; *not yet* = wired on
+the board, but no driver exists, so nothing will happen.
 
-## CAN buses — each needs its own 3.3 V transceiver
+**J3, J4, J5 and J6 are the same 4-way connector,** so any of those plugs fits any of those
+sockets. Mark both halves.
 
-| Pin | Signal | Connects to | Driver |
-|---|---|---|---|
-| PD0 | FDCAN1_RX — main bike bus | transceiver #1 RXD | yes |
-| PD1 | FDCAN1_TX — main bike bus | transceiver #1 TXD | yes |
-| PB12 | FDCAN2_RX — clutch servo bus | transceiver #2 RXD | yes |
-| PB13 | FDCAN2_TX — clutch servo bus | transceiver #2 TXD | yes |
+## J1 — power and main CAN, from the input board (2×3)
 
-- Two transceivers, two separate CANH/CANL pairs. The servo bus is a second bus, not a
-  stub off the bike bus.
-- Use a 3.3 V transceiver (e.g. SN65HVD230 / TJA1051T/3); a 5 V-only part's RXD would
-  drive 5 V into the pin.
-- 120 Ω across CANH–CANL at each end of each bus. On the bench, one node + the servo
-  means one 120 Ω at the board and one at the servo (check whether the servo has it
-  built in before adding a second).
-- Main bus: 500 kbit/s. Servo bus: 250 kbit/s, the servo's factory rate.
+| Pin | Name | Core pin | Goes to | Driver |
+|---|---|---|---|---|
+| 1, 4 | 5V | — | input board 5 V | — |
+| 2, 5 | GND | — | input board GND | — |
+| 3 | RX | PD0 | transceiver RXD on the input board | yes |
+| 6 | TX | PD1 | transceiver TXD on the input board | yes |
 
-## Clutch paddle halls — analog, ADC2
+- RX and TX are 3.3 V logic, not CANH/CANL. The transceiver is on the input board, so keep
+  this cable short (under about 150 mm).
+- The input board has no 120 Ω. The main bus needs one at each end, fitted elsewhere.
+- Main bus: 500 kbit/s.
 
-| Pin | Signal | Connects to | Driver |
-|---|---|---|---|
-| PA2 | HALL_LEFT | left paddle hall output | yes |
-| PA3 | HALL_RIGHT | right paddle hall output | yes |
+## J2 — steering wheel (2×4)
 
-- **0–3.3 V max.** Power the halls from 3.3 V, or divide a 5 V sensor's output down. The
-  pins have no pull resistor configured.
-- Run the sensor ground back to the board's analog ground, close to the pin.
-- Only one paddle wired on the bench? Switch the other off, or its floating input can
-  read as a pull: `cal set paddle_r_pulled <same value as paddle_r_idle>`. Then capture
-  the wired one: `cal capture paddle_l_idle` at rest, `cal capture paddle_l_pulled`
-  held fully in, `cal save`.
+| Pin | Name | Core pin | Goes to | Driver |
+|---|---|---|---|---|
+| 1 | MAN | PB1 | manual mode toggle switch | yes |
+| 2 | DN | PC5 | shift down button | yes |
+| 3 | HR | PA3 | right paddle hall output | yes |
+| 4 | 5V | — | supply for the halls | — |
+| 5 | GND | — | halls and switch common | — |
+| 6 | NEU | PB0 | neutral button | yes |
+| 7 | UP | PC4 | shift up button | yes |
+| 8 | HL | PA2 | left paddle hall output | yes |
 
-## Shift and mode inputs — interrupt-driven, active LOW
+- Switches go **between the pin and GND**. The board has a 10k pull-up, 220 Ω in series, a
+  filter capacitor and a TVS on each one.
+- Power the halls from this connector's **5 V**. The board divides their outputs by 0.591,
+  so 5 V reads as 2.96 V at the chip. Do not add a divider of your own.
+- **Capture the paddles again on this board.** Values captured without the divider are
+  wrong here.
+- Only one paddle wired? Switch the other off:
+  `cal set paddle_r_pulled <same value as paddle_r_idle>`. Then capture the wired one:
+  `cal capture paddle_l_idle` at rest, `cal capture paddle_l_pulled` held fully in,
+  `cal save`.
 
-All five use the internal pull-up: wire each switch **between the pin and GND**. No
-external resistor needed on the bench.
+## J3 — panel switches (2×2)
 
-| Pin | Signal | Closed (to GND) means | Driver |
-|---|---|---|---|
-| PB4 | SHIFT_UP | paddle pressed | yes |
-| PB5 | SHIFT_DOWN | paddle pressed | yes |
-| PB6 | NEUTRAL | button pressed | yes |
-| PB7 | MANUAL_MODE | manual mode (toggle switch, not a button) | yes |
-| PB8 | LOG_MARK | stamp a marker into the log | yes |
+| Pin | Name | Core pin | Goes to | Driver |
+|---|---|---|---|---|
+| 1 | NC | — | nothing | — |
+| 2 | GND | — | switch common | — |
+| 3 | ARM | PB10 | ARM/SAFE switch | **not read** |
+| 4 | LOG | PE7 | log mark button | yes |
 
-- PB4 is NJTRST at reset; harmless, SWD (PA13/PA14) is what the ST-Link uses.
-- On the bike these runs want filtering (RC + Schmitt or similar). For the test module,
-  bare switches are fine.
+- **The ARM/SAFE switch does nothing at the moment.** The firmware dropped it and gates
+  settings changes on the engine being stopped instead. Do not rely on it in the pits.
 
-## RPM input — hardware counter
+## J4 — RPM, from the remote MAX9926 board (2×2)
 
-| Pin | Signal | Connects to | Driver |
-|---|---|---|---|
-| PA0 | RPM_IN (TIM2_CH1/ETR) | MAX9926 digital output | not yet |
+| Pin | Name | Core pin | Goes to | Driver |
+|---|---|---|---|---|
+| 1 | 5V | — | MAX9926 board supply | — |
+| 2 | GND | — | MAX9926 board GND, and the cable shield | — |
+| 3 | SIG | PA0 | MAX9926 digital output | not yet |
+| 4 | RTN | — | signal return, twisted with SIG | — |
 
-- The MAX9926 output is open-drain: pull it up to **3.3 V**, not 5 V. If it sits on a
-  breakout board, check what that board already pulls it up to.
-- Keep the VR front end physically away from any radio — this is why the node has none.
+- The output is open-drain and the carrier pulls it up to 3.3 V. Check that the MAX9926
+  board does not also pull it up to 5 V.
+- Keep the VR front end and this cable away from the coils and from any radio.
 
-## NeoMatrix — 16×16 WS2812
+## J5 — clutch servo CAN (2×2)
 
-| Pin | Signal | Connects to | Driver |
-|---|---|---|---|
-| PC6 | MATRIX_DATA (TIM8_CH1 + DMA) | matrix DIN, via level shifter | not yet |
+| Pin | Name | Core pin | Goes to | Driver |
+|---|---|---|---|---|
+| 1 | NC | — | **leave empty**: the servo's 5 V output must not be connected | — |
+| 2 | GND | — | servo CAN −ve | — |
+| 3 | H | PB12 / PB13 through U2 | servo CANH | yes |
+| 4 | L | PB12 / PB13 through U2 | servo CANL | yes |
 
-- WS2812 at 5 V wants a data high above ~3.5 V: put a 74AHCT125 (or similar) between
-  PC6 and DIN, plus ~330 Ω series at DIN.
-- The matrix takes its 5 V from its own supply, not the board. Share ground.
+- The transceiver and one 120 Ω termination are on the board. Check whether the servo has
+  its own before adding another.
+- Servo bus: 250 kbit/s, the servo's factory rate.
 
-## Diagnostic encoder — KY-040
+## J6 — NeoMatrix (2×2)
 
-| Pin | Signal | Connects to | Driver |
-|---|---|---|---|
-| PE0 | ENC_CLK | KY-040 CLK | not yet |
-| PE1 | ENC_DT | KY-040 DT | not yet |
-| PE2 | ENC_SW | KY-040 SW | not yet |
+| Pin | Name | Core pin | Goes to | Driver |
+|---|---|---|---|---|
+| 1 | VLED | — | the matrix's own supply | — |
+| 2 | GND | — | matrix GND | — |
+| 3 | DATA | PC6 | matrix DIN | not yet |
+| 4 | NC | — | nothing | — |
 
-- Power the KY-040 (its "+") from **3.3 V**, so its on-board pull-ups stay at 3.3 V.
+- VLED powers the level shifter only. The board does not power the matrix.
+- The level shifter and the 330 Ω series resistor are on the board.
 
-## USB console
+## J7, J8, J9 — expansion headers (2.54 mm)
 
-| Pin | Signal | Connects to | Driver |
-|---|---|---|---|
-| PA11 | USB D− | board's USB-C (already wired) | yes |
-| PA12 | USB D+ | board's USB-C (already wired) | yes |
-| PA9 | **reserved** — VBUS sense, claimed by USB | leave unconnected | — |
-| PA10 | **reserved** — ID, claimed by USB | leave unconnected | — |
-| PD5 | fallback console TX (USART2) | USB-UART RX, only if USB is disabled | build option |
-| PD6 | fallback console RX (USART2) | USB-UART TX, only if USB is disabled | build option |
+Bare 3.3 V pins with **no protection**: for a module beside the board, not for a loom.
 
-- Nothing to wire for the normal console: it is the board's own USB-C. 115200 8N1,
-  local echo off.
-- Once the node runs off bike power, the USB link must be data-only: don't let the
-  board and the host feed each other's 5 V.
+| Header | Pins |
+|---|---|
+| J7 | 1 PD14 · 2 PD15 · 3 5V · 4 3V3 · 5 PD8 · 6 PD9 · 7 PB14 · 8 PB15 · 9 GND · 10 GND |
+| J8 | 1 3V3 · 2 PC0 · 3 PC1 · 4 GND |
+| J9 | 1 3V3 · 2 GND · 3 PB8 (SCL) · 4 PB9 (SDA) |
 
-## On the WeAct board already — no wiring
+- J7 pins 5 (PD8, TX) and 6 (PD9, RX) are the fallback console, in a build with the USB
+  flags removed. Cross them over to a USB-UART's RX and TX.
+
+## On the core board already — no wiring
 
 | Pin(s) | Function | Driver |
 |---|---|---|
 | PE10–PE14 | 0.96" ST7735 status LCD (BLK, CS, SCK, DC, MOSI) | yes |
 | PC8–PC12, PD2 | microSD slot, SDMMC1 4-bit | yes |
+| PA11 / PA12 | USB-C, the console: 115200 8N1, local echo off | yes |
 | PC13 | onboard user button | not yet |
 | PA13 / PA14 | SWD for the ST-Link | — |
 
-## Leave free
+PA9 and PA10 are claimed by the USB stack. The carrier leaves them unconnected.
 
-| Pin(s) | Why |
-|---|---|
-| PA6 | freed when the clutch servo stopped being PWM |
-| PC0 / PC1 | freed ADC1 differential pair, kept for a future sensor |
-| PA8 | in the USB pin map as SOF; freed when the matrix moved to PC6 |
-| PB9 | spare; was the ARM/SAFE switch, now dropped |
+## Power
 
-## Power and ground
-
-- One common ground for the board, both transceivers, the halls, the MAX9926, the
-  matrix supply and the servo's CAN ground.
-- The clutch servo has its own supply; only its CAN pair and ground reach this board.
-- Bench first power-up: servo bus connected but servo unpowered,
-  check the LCD comes up and `status` answers on the console, then power the servo.
+- The clutch servo and the matrix have their own supplies. Only their signals and ground
+  come to this board.
+- Once the node runs from the input board, the USB link must be data-only: don't let the
+  board and the host feed each other's 5 V.
+- First power-up: servo bus connected but servo unpowered. Check the LCD comes up and
+  `status` answers on the console, then power the servo.

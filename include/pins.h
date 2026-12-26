@@ -1,14 +1,16 @@
 #pragma once
 
 // ============================================================================
-// T89 main node pin map — STM32H723ZGT6 (WeAct board)
+// T89 main node pin map — WeAct Mini STM32H723 (STM32H723VGT6) on the main node
+// carrier PCB, rev T
 // ============================================================================
-// Nothing is built yet, so this is the document to argue with before any wire
-// is cut. Two hard constraints shaped it:
+// The carrier is laid out, so these pins are copper. Changing one here means a
+// new board. J1-J9 are the carrier's connectors; J10 (left) and J11 (right) are
+// the sockets the core board plugs into. Two hard constraints shaped the map:
 //
-//  1. EXTI lines are per PIN NUMBER, not per port. PB4 and PA4 cannot both be
+//  1. EXTI lines are per PIN NUMBER, not per port. PB4 and PC4 cannot both be
 //     interrupt inputs — they share EXTI4. Every interrupt-driven input below
-//     therefore has a distinct pin number (4,5,6,7,8 on port B; 0,1,2 on E).
+//     therefore has a distinct pin number: 4 and 5 on port C, 0 on B, 7 on E.
 //
 //  2. Never call Arduino analogRead() in this project. It resolves a pin to the
 //     first ADC in the pinmap (ADC1 for most pins) and reconfigures it out from
@@ -23,8 +25,11 @@
 // ---------------------------------------------------------------------------
 // Same pins as stm32h723_transmitter_node, so the two nodes stay
 // interchangeable on the bench and the bring-up code ports verbatim.
-#define PIN_CAN_RX          PD0     // FDCAN1_RX, AF9
-#define PIN_CAN_TX          PD1     // FDCAN1_TX, AF9
+//
+// The transceiver for this bus is on the separate input board: J1 carries logic
+// level RX and TX to it, not CANH/CANL.
+#define PIN_CAN_RX          PD0     // FDCAN1_RX, AF9 — J11 pin 19, via R1 to J1
+#define PIN_CAN_TX          PD1     // FDCAN1_TX, AF9 — J11 pin 18, via R2 to J1
 
 
 // ---------------------------------------------------------------------------
@@ -43,11 +48,12 @@
 //      (0x18EF0201, J1939-shaped) and sit outside our can_ids.h scheme
 //      entirely. A confused servo cannot talk over a gear report it can't see.
 //
-// FDCAN2_RX/TX are only offered on PB5/PB6 or PB12/PB13. PB5 and PB6 are
-// paddle EXTI inputs, so PB12/PB13 it is — neither is an interrupt input, so
-// no EXTI line is consumed.
-#define PIN_SERVO_CAN_RX    PB12    // FDCAN2_RX, AF9
-#define PIN_SERVO_CAN_TX    PB13    // FDCAN2_TX, AF9
+// FDCAN2_RX/TX are only offered on PB5/PB6 or PB12/PB13. PB6 is the core
+// board's flash chip select, so PB12/PB13 it is — neither is an interrupt
+// input, so no EXTI line is consumed. The transceiver (U2) and one split 120 ohm
+// termination are on the carrier; J5 is CANH/CANL.
+#define PIN_SERVO_CAN_RX    PB12    // FDCAN2_RX, AF9 — J11 pin 44, U2 RXD
+#define PIN_SERVO_CAN_TX    PB13    // FDCAN2_TX, AF9 — J11 pin 43, U2 TXD
 
 // ---------------------------------------------------------------------------
 // Freed by the servo CAN migration — do not silently reuse
@@ -61,12 +67,11 @@
 //
 // Left unassigned deliberately. PC0/PC1 are the only ADC1 differential pair
 // brought out on this board, so they are worth keeping free for a future
-// differential sensor rather than spending on a spare GPIO.
+// differential sensor rather than spending on a spare GPIO. The carrier brings
+// them out on J8 (see the expansion block below).
 //
 // PA8 joins them: freed when the NeoMatrix moved to PC6 to get clear of USB.
-//
-// PB9 too: it was an ARM/SAFE switch, dropped. Settings changes are gated on
-// the engine being stopped instead (see serial_cli.cpp). EXTI9 is free with it.
+// PA6 and PA8 are not wired on the carrier.
 
 // ---------------------------------------------------------------------------
 // Clutch paddle hall sensors — ADC2, single-ended
@@ -74,8 +79,13 @@
 // Two paddles, scaled and blended in firmware exactly as HallSensorControl.h
 // does today. The only analog inputs left on the node. Kept on ADC2 rather
 // than ADC1 so that PC0/PC1's differential pair stays available untouched.
-#define PIN_HALL_LEFT       PA2     // ADC12_INP14
-#define PIN_HALL_RIGHT      PA3     // ADC12_INP15
+//
+// The halls run from 5 V. The carrier divides each output by 0.591 (4k7 over
+// 6k8), so 5 V at J2 reads as 2.96 V here. Capture the paddles again on the
+// carrier: anything captured on a bench without that divider is wrong. An
+// unplugged hall is pulled to 0 V by the divider.
+#define PIN_HALL_LEFT       PA2     // ADC12_INP14 — J10 pin 19, J2 HL
+#define PIN_HALL_RIGHT      PA3     // ADC12_INP15 — J10 pin 20, J2 HR
 #define ADC_CH_HALL_LEFT    ADC_CHANNEL_14
 #define ADC_CH_HALL_RIGHT   ADC_CHANNEL_15
 
@@ -96,10 +106,13 @@
 // console is on USB CDC so nothing contends for it today, but a build with USB
 // turned off would silently put a UART back on this pin, and the symptom would
 // be the one you notice least: an RPM reading that is quietly wrong. The
-// fallback UART is therefore pinned to PD5/PD6 in platformio.ini rather than
+// fallback UART is therefore pinned to PD8/PD9 in platformio.ini rather than
 // left on the variant default. Confirmed TIM2_CH1 on PA0 from the core's
 // PeripheralPins.c for this variant.
-#define PIN_RPM_IN          PA0     // TIM2_CH1/ETR, AF1
+//
+// On the carrier the MAX9926's open-drain output is pulled up to 3.3 V (R28) and
+// squared up by a Schmitt buffer (U3), which does not invert.
+#define PIN_RPM_IN          PA0     // TIM2_CH1/ETR, AF1 — J10 pin 17, J4 SIG via U3
 
 // ---------------------------------------------------------------------------
 // 16x16 NeoMatrix (4x 8x8 WS2812 panels)
@@ -120,7 +133,10 @@
 //
 // PC6 is also SDMMC1_D6, which only matters in 8-bit mode. The SD block below
 // is 4-bit.
-#define PIN_MATRIX_DATA     PC6     // TIM8_CH1, AF3
+//
+// U1 on the carrier shifts this to the matrix supply (VLED) and does not invert.
+// It takes its power from VLED on J6, so no matrix supply means no data out.
+#define PIN_MATRIX_DATA     PC6     // TIM8_CH1, AF3 — J11 pin 32, J6 DATA via U1
 
 
 // ---------------------------------------------------------------------------
@@ -129,20 +145,21 @@
 // The whole point of the migration: a paddle press raises an interrupt and is
 // timestamped immediately. It cannot be missed by a busy main loop, which is
 // exactly how presses were being lost on the ESP32's polled edge detect.
-// All active LOW with pull-ups.
-// PB4 is NJTRST at reset. Harmless here: SWD (PA13/PA14) is what the ST-Link
-// uses, and NJTRST's reset pull-up matches an active-LOW input anyway.
-#define PIN_SHIFT_UP        PB4     // EXTI4
-#define PIN_SHIFT_DOWN      PB5     // EXTI5
-#define PIN_NEUTRAL         PB6     // EXTI6
-#define PIN_MANUAL_MODE     PB7     // real toggle switch, not a long-press: read as a level
-#define PIN_LOG_MARK        PB8     // EXTI8  — stamp a marker into the SD log
+// All active LOW, with a 10k pull-up to 3.3 V on the carrier.
+//
+// These were PB4-PB8. PB4 and PB6 belong to the core board's own flash chips,
+// and PB8/PB9 are now the I2C pins on J9, so the carrier moved all five.
+#define PIN_SHIFT_UP        PC4     // EXTI4 — J10 pin 25, J2 UP
+#define PIN_SHIFT_DOWN      PC5     // EXTI5 — J10 pin 26, J2 DN
+#define PIN_NEUTRAL         PB0     // EXTI0 — J10 pin 27, J2 NEU
+#define PIN_MANUAL_MODE     PB1     // real toggle switch, not a long-press: read as a level — J10 pin 28, J2 MAN
+#define PIN_LOG_MARK        PE7     // EXTI7 — J10 pin 30, J3 LOG, stamp a marker into the SD log
 
-// Diagnostic encoder (KY-040). Driver lifts straight from
-// stm32h723_transmitter_node's encoder.cpp — only these three defines change.
-#define PIN_ENC_CLK         PE0     // EXTI0
-#define PIN_ENC_DT          PE1     // EXTI1
-#define PIN_ENC_SW          PE2     // EXTI2
+// ARM/SAFE. The carrier wires this switch to J3 with the same pull-up and filter
+// as the others, but NOTHING READS IT: the firmware dropped the switch and gates
+// settings changes on the engine being stopped instead (see serial_cli.cpp). As
+// it stands, flicking it does nothing. It must not be relied on in the pits.
+#define PIN_ARM_SAFE        PB10    // not read — J10 pin 39, J3 ARM
 
 #define PIN_USER_BTN        PC13    // WeAct onboard button, active LOW
 
@@ -194,12 +211,30 @@
 // VBUS or feed back into it. VBUS sensing is off by default in this core, so a
 // data-only connection is the intended wiring.
 //
-// Fallback console, for a build with USB disabled: USART2 on PD5/PD6, pinned
+// Fallback console, for a build with USB disabled: USART3 on PD8/PD9, pinned
 // in platformio.ini. The variant would otherwise default to UART4 on PA0/PA1
-// and put a UART on the RPM counter's pin. Both are otherwise unused, so this
-// costs nothing and gives bring-up a second port that does not depend on USB
-// enumerating at all.
-#define PIN_SERIAL_FALLBACK_TX  PD5     // USART2_TX, AF7
-#define PIN_SERIAL_FALLBACK_RX  PD6     // USART2_RX, AF7
+// and put a UART on the RPM counter's pin. These two come out on J7, so it gives
+// bring-up a second port that does not depend on USB enumerating at all. It was
+// PD5/PD6, which the carrier does not bring out.
+#define PIN_SERIAL_FALLBACK_TX  PD8     // USART3_TX, AF7 — J7 pin 5
+#define PIN_SERIAL_FALLBACK_RX  PD9     // USART3_RX, AF7 — J7 pin 6
 #define PIN_USB_DM          PA11
 #define PIN_USB_DP          PA12
+
+
+// ---------------------------------------------------------------------------
+// Expansion headers J7, J8, J9 — nothing uses these yet
+// ---------------------------------------------------------------------------
+// Bare 3.3 V pins with no protection: for a module mounted next to the board,
+// not for a loom. PD8/PD9 on J7 are the fallback console above.
+//
+// EXTI: PB14 and PD14 share line 14, PB15 and PD15 share line 15, PB8 and PD8
+// line 8, PB9 and PD9 line 9. Only one pin of each pair can be an interrupt.
+#define PIN_EXP_ADC0        PC0     // J8 pin 2, ADC123_INP10
+#define PIN_EXP_ADC1        PC1     // J8 pin 3, ADC123_INP11
+#define PIN_EXP_SCL         PB8     // J9 pin 3, I2C1_SCL, 4k7 pull-up on the core board
+#define PIN_EXP_SDA         PB9     // J9 pin 4, I2C1_SDA, 4k7 pull-up on the core board
+#define PIN_EXP_IO1         PD14    // J7 pin 1, TIM4_CH3
+#define PIN_EXP_IO2         PD15    // J7 pin 2, TIM4_CH4
+#define PIN_EXP_UART1_TX    PB14    // J7 pin 7, USART1_TX or SPI2_MISO
+#define PIN_EXP_UART1_RX    PB15    // J7 pin 8, USART1_RX or SPI2_MOSI

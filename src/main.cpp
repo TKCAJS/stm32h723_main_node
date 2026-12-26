@@ -1,4 +1,4 @@
-// T89 main node — STM32H723ZGT6.
+// T89 main node — WeAct Mini STM32H723 (STM32H723VGT6) on the carrier PCB.
 //
 // Inputs, CAN to the rear node, CAN to the clutch servo, the gearbox state
 // machine, and a diagnostic readout.
