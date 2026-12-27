@@ -4,7 +4,7 @@ Assigned pins, from `include/pins.h` — that file is the source of truth; this 
 quick-reference copy of it. If the two disagree, `pins.h` wins. For what each pin
 connects to and the parts it needs, see `WIRING.md`.
 
-This matches the main node carrier PCB, **rev U**. J1–J9 are its connectors; J10 (left)
+This matches the main node carrier PCB, **rev V**. J1–J9 are its connectors; J10 (left)
 and J11 (right) are the sockets the core board plugs into.
 
 **Bold** = wired on the carrier to a connector that a loom plugs into. Everything else is
@@ -16,8 +16,8 @@ already on the core board (LCD, SD slot, USB-C, onboard button) or on an expansi
 | **PD1** | **FDCAN1_TX (main bus)** | J11-18 → J1 TX |
 | **PB12** | **FDCAN2_RX (servo bus)** | J11-44 → U2 → J5 H/L |
 | **PB13** | **FDCAN2_TX (servo bus)** | J11-43 → U2 → J5 H/L |
-| **PA2** | **HALL_LEFT (ADC12_INP14)** | J10-19 → J2 HL, through the 5 V divider |
-| **PA3** | **HALL_RIGHT (ADC12_INP15)** | J10-20 → J2 HR, through the 5 V divider |
+| **PA2** | **HALL_LEFT (ADC12_INP14)** | J10-19 → J2 HL, through a 0.591 divider |
+| **PA3** | **HALL_RIGHT (ADC12_INP15)** | J10-20 → J2 HR, through a 0.591 divider |
 | **PA0** | **RPM_IN (TIM2_CH1)** — also the variant's default UART4 TX, see note | J10-17 → U3 → J4 SIG |
 | **PC6** | **MATRIX_DATA (NeoMatrix, TIM8_CH1)** | J11-32 → U1 → J6 DATA |
 | **PC4** | **SHIFT_UP (EXTI4)** | J10-25 → J2 UP |

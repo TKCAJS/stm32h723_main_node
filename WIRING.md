@@ -1,4 +1,4 @@
-# Wiring sheet — main node carrier PCB, rev U
+# Wiring sheet — main node carrier PCB, rev V
 
 What each connector on the carrier goes to, and whether firmware drives it yet. Pin
 choices come from `include/pins.h`, which is the source of truth; `GPIO_MAP.md` is the
@@ -34,7 +34,7 @@ sockets. Mark both halves.
 | 1 | MAN | PB1 | manual mode toggle switch | yes |
 | 2 | DN | PC5 | shift down button | yes |
 | 3 | HR | PA3 | right paddle hall output | yes |
-| 4 | 5V | — | supply for the halls | — |
+| 4 | 3V3 | — | supply for the halls | — |
 | 5 | GND | — | halls and switch common | — |
 | 6 | NEU | PB0 | neutral button | yes |
 | 7 | UP | PC4 | shift up button | yes |
@@ -42,8 +42,8 @@ sockets. Mark both halves.
 
 - Switches go **between the pin and GND**. The board has a 10k pull-up, 220 Ω in series, a
   filter capacitor and a TVS on each one.
-- Power the halls from this connector's **5 V**. The board divides their outputs by 0.591,
-  so 5 V reads as 2.96 V at the chip. Do not add a divider of your own.
+- Power the halls from this connector's **3.3 V**. The board divides their outputs by 0.591,
+  so 3.3 V reads as 1.95 V at the chip. Do not add a divider of your own.
 - **Capture the paddles again on this board.** Values captured without the divider are
   wrong here.
 - Only one paddle wired? Switch the other off:

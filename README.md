@@ -1,7 +1,7 @@
 # T89 main node — STM32H723VGT6
 
 Replacement for the ESP32-S3 main node. Bench/bring-up stage. The pin map in
-`include/pins.h` matches the main node carrier PCB, rev U, so changing a pin there means
+`include/pins.h` matches the main node carrier PCB, rev V, so changing a pin there means
 changing the board. The KiCad files are in [`hardware/`](hardware/README.md).
 
 ## Why move

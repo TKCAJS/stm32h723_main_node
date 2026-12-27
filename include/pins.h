@@ -2,7 +2,7 @@
 
 // ============================================================================
 // T89 main node pin map — WeAct Mini STM32H723 (STM32H723VGT6) on the main node
-// carrier PCB, rev U
+// carrier PCB, rev V
 // ============================================================================
 // The carrier is laid out, so these pins are copper. Changing one here means a
 // new board. J1-J9 are the carrier's connectors; J10 (left) and J11 (right) are
@@ -80,8 +80,8 @@
 // does today. The only analog inputs left on the node. Kept on ADC2 rather
 // than ADC1 so that PC0/PC1's differential pair stays available untouched.
 //
-// The halls run from 5 V. The carrier divides each output by 0.591 (4k7 over
-// 6k8), so 5 V at J2 reads as 2.96 V here. Capture the paddles again on the
+// The halls run from 3.3 V. The carrier divides each output by 0.591 (4k7 over
+// 6k8), so 3.3 V at J2 reads as 1.95 V here. Capture the paddles again on the
 // carrier: anything captured on a bench without that divider is wrong. An
 // unplugged hall is pulled to 0 V by the divider.
 #define PIN_HALL_LEFT       PA2     // ADC12_INP14 — J10 pin 19, J2 HL
