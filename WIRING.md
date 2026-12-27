@@ -1,4 +1,4 @@
-# Wiring sheet — main node carrier PCB, rev T
+# Wiring sheet — main node carrier PCB, rev U
 
 What each connector on the carrier goes to, and whether firmware drives it yet. Pin
 choices come from `include/pins.h`, which is the source of truth; `GPIO_MAP.md` is the

@@ -4,7 +4,7 @@ Assigned pins, from `include/pins.h` — that file is the source of truth; this 
 quick-reference copy of it. If the two disagree, `pins.h` wins. For what each pin
 connects to and the parts it needs, see `WIRING.md`.
 
-This matches the main node carrier PCB, **rev T**. J1–J9 are its connectors; J10 (left)
+This matches the main node carrier PCB, **rev U**. J1–J9 are its connectors; J10 (left)
 and J11 (right) are the sockets the core board plugs into.
 
 **Bold** = wired on the carrier to a connector that a loom plugs into. Everything else is

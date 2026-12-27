@@ -2,7 +2,7 @@
 
 // ============================================================================
 // T89 main node pin map — WeAct Mini STM32H723 (STM32H723VGT6) on the main node
-// carrier PCB, rev T
+// carrier PCB, rev U
 // ============================================================================
 // The carrier is laid out, so these pins are copper. Changing one here means a
 // new board. J1-J9 are the carrier's connectors; J10 (left) and J11 (right) are

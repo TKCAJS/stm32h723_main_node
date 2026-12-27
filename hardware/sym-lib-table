@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "stm32h723board")(type "KiCad")(uri "${KIPRJMOD}/lib/stm32h723board.kicad_sym")(options "")(descr "WeAct header symbols"))
+)

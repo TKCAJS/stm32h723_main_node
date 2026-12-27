@@ -1,0 +1,9 @@
+# KiCad working files
+*-backups/
+*.kicad_prl
+*.lck
+~*
+_autosave-*
+fp-info-cache
+*.kicad_pcb-bak
+*.kicad_sch-bak
