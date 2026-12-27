@@ -26942,6 +26942,22 @@
 		(uuid "2bcd0a5d-49e8-4ed1-91ee-4e211b59163d")
 	)
 	(segment
+		(start 36.1222 20.85)
+		(end 35.1536 21.8186)
+		(width 0.25)
+		(layer "F.Cu")
+		(net "RPM_IN")
+		(uuid "450a845a-e299-4412-8dd4-2415b02a125e")
+	)
+	(segment
+		(start 37.35 20.85)
+		(end 36.1222 20.85)
+		(width 0.25)
+		(layer "F.Cu")
+		(net "RPM_IN")
+		(uuid "9405ea36-f590-48cf-8bfe-419a0cb1e0fe")
+	)
+	(segment
 		(start 37.35 18.95)
 		(end 37.35 20.85)
 		(width 0.25)
