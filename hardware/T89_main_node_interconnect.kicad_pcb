@@ -5345,7 +5345,7 @@
 		(descr "SMD pad as test Point, diameter 2.0mm")
 		(tags "test point SMD pad")
 		(property "Reference" "TP4"
-			(at 0.05 -2.1 0)
+			(at -2.55 0.1 0)
 			(layer "F.SilkS")
 			(uuid "0c28fd7f-6fbb-4dcc-9a2f-18c22a64cfb7")
 			(effects
@@ -23092,7 +23092,7 @@
 		)
 	)
 	(gr_text "SDA"
-		(at 93.6 29.08 0)
+		(at 95.936 26.873 0)
 		(layer "F.SilkS")
 		(uuid "89926d94-1d85-5bd7-b36c-b12773244b20")
 		(effects
@@ -23104,7 +23104,7 @@
 		)
 	)
 	(gr_text "SCL"
-		(at 93.6 31.62 0)
+		(at 95.936 29.413 0)
 		(layer "F.SilkS")
 		(uuid "25778e18-44e2-5a7b-8eb4-a81e3cae1801")
 		(effects
@@ -23116,7 +23116,7 @@
 		)
 	)
 	(gr_text "GND"
-		(at 93.6 34.16 0)
+		(at 95.936 31.953 0)
 		(layer "F.SilkS")
 		(uuid "a99d2b1f-017d-5976-98fc-94a1bbc61c85")
 		(effects
@@ -23128,7 +23128,7 @@
 		)
 	)
 	(gr_text "3V3"
-		(at 93.6 36.7 0)
+		(at 95.936 34.493 0)
 		(layer "F.SilkS")
 		(uuid "026944f8-0985-595f-ad0d-d24bd0c6ed0b")
 		(effects
@@ -23691,7 +23691,7 @@
 		)
 	)
 	(gr_text "J9 I2C"
-		(at 92 38.9 0)
+		(at 94.336 36.693 0)
 		(layer "F.SilkS")
 		(uuid "e04e39b1-5a1f-5c6b-8ff5-fc90a3863642")
 		(effects
